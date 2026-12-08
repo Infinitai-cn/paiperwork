@@ -10,6 +10,7 @@ window.THINKING_MODELS = [
     'qwen3.5',
     'qwen3.6',
     'qwen3.8',
+    'qwen4',
     'magistral',
     'gpt-oss',
     'deepseek-v3.1',
@@ -98,10 +99,9 @@ window.isThinkingModel = function(modelName) {
     return isSupported;
 };
 
-// Reasoning-effort models: models that expose a Low/Mid/High reasoning effort
-// selector instead of a plain thinking on/off toggle. Currently the gpt-oss
-// family (20b/120b) and Qwen3.8 (27b), which supports reasoning_effort
-// (low / medium / xhigh).
+// Reasoning-effort models: models that expose a multi-level reasoning selector
+// instead of a plain thinking on/off toggle. Covers gpt-oss, Qwen3.8 and every
+// Qwen4 variant (family entries such as 'qwen4:30b-a3b' or 'qwen4-30b').
 window.isReasoningEffortModel = function(modelName) {
     if (!modelName) return false;
 
@@ -113,8 +113,75 @@ window.isReasoningEffortModel = function(modelName) {
     if (baseOnly === 'gpt-oss') return true;
     // Qwen3.8 family: 'qwen3.8', 'qwen3.8:27b', 'qwen3.8-27b', ...
     if (baseOnly.startsWith('qwen3.8')) return true;
+    // Qwen4 family: 'qwen4', 'qwen4:30b', 'qwen4-30b-a3b', ...
+    if (baseOnly === 'qwen4' || baseOnly.startsWith('qwen4-')) return true;
 
     return false;
+};
+
+// Levels offered in the chat UI, in display order. These are the values
+// persisted and used to build the reasoning directive for each model family.
+window.getReasoningEffortLevels = function(modelName) {
+    if (!(window.isReasoningEffortModel && window.isReasoningEffortModel(modelName))) return [];
+
+    const family = (window.getModelFamily && window.getModelFamily(modelName)) || '';
+    if (family === 'qwen4' || family.startsWith('qwen4-')) return ['low', 'high', 'xhigh'];
+
+    return ['low', 'mid', 'high'];
+};
+
+// Qwen4 defaults to high; other reasoning-effort families default to mid.
+window.getDefaultReasoningEffortLevel = function(modelName) {
+    const levels = window.getReasoningEffortLevels ? window.getReasoningEffortLevels(modelName) : [];
+    if (!levels.length) return '';
+
+    const family = (window.getModelFamily && window.getModelFamily(modelName)) || '';
+    if (family === 'qwen4' || family.startsWith('qwen4-')) return 'high';
+
+    return levels.includes('mid') ? 'mid' : levels[0];
+};
+
+// Normalize a stored/selected level to one the model actually supports.
+// Aliases keep a valid level when switching between reasoning-effort models
+// (e.g. xhigh -> high for gpt-oss, mid -> high for Qwen4); anything else
+// falls back to the model family's default.
+window.getReasoningEffortLevel = function(modelName, level) {
+    const levels = window.getReasoningEffortLevels ? window.getReasoningEffortLevels(modelName) : [];
+    if (!levels.length) return '';
+
+    const family = (window.getModelFamily && window.getModelFamily(modelName)) || '';
+    const isQwen4 = family === 'qwen4' || family.startsWith('qwen4-');
+    let normalized = String(level || '').toLowerCase().trim();
+
+    if (isQwen4 && (normalized === 'mid' || normalized === 'medium')) normalized = 'high';
+    if (!levels.includes(normalized) && normalized === 'xhigh' && levels.includes('high')) normalized = 'high';
+    if (!levels.includes(normalized)) {
+        normalized = window.getDefaultReasoningEffortLevel
+            ? window.getDefaultReasoningEffortLevel(modelName)
+            : (levels.includes('mid') ? 'mid' : levels[0]);
+    }
+
+    return normalized;
+};
+
+// Translate a UI level into the value placed in the Ollama reasoning directive.
+//   gpt-oss : low / medium / high
+//   Qwen3.8 : low / medium / xhigh  (mid -> medium, high -> xhigh)
+//   Qwen4   : low / high / xhigh    (forwarded unchanged; off is the thinking toggle)
+window.getReasoningEffortKey = function(modelName, level) {
+    const normalized = window.getReasoningEffortLevel ? window.getReasoningEffortLevel(modelName, level) : '';
+    if (!normalized) return '';
+
+    const family = (window.getModelFamily && window.getModelFamily(modelName)) || '';
+    if (family === 'qwen4' || family.startsWith('qwen4-')) return normalized;
+    if (family.startsWith('qwen3.8')) {
+        if (normalized === 'mid') return 'medium';
+        if (normalized === 'high') return 'xhigh';
+        return normalized;
+    }
+    if (normalized === 'mid') return 'medium';
+
+    return normalized;
 };
 
 //console.log('ThinkingModels: Thinking models support loaded');

@@ -431,6 +431,7 @@ if (typeof window.englishTranslationsLoaded === 'undefined') {
         reasoningLow: 'Low',
         reasoningMid: 'Mid',
         reasoningHigh: 'High',
+        reasoningXHigh: 'XHigh',
         contextResetNote: "Context has been reset due to system prompt change.",
 
         // Page title

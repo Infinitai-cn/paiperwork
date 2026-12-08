@@ -4,14 +4,7 @@ window.THINKING_MODELS = [
     // Qwen3 — explicit size entries kept because only the listed variants are
     // guaranteed thinking-capable (avoids matching non-thinking variants such
     // as 'qwen3:4b-instruct-2507').
-    'qwen3:0.5b',
-    'qwen3:1.7b',
-    'qwen3:3b',
-    'qwen3:7b',
-    'qwen3:14b',
-    'qwen3:32b',
-    'qwen3:70b',
-    'qwen3:30b-a3b-thinking-2507',
+    'qwen3',
     // Qwen3.5 / 3.6 / 3.8 — all variants support thinking. Family entries cover
     // any current or future tag (sizes, quants, mtp, mlx, coding, etc.).
     'qwen3.5',

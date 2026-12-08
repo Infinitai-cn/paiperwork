@@ -385,6 +385,7 @@ if (typeof window.germanTranslationsLoaded === 'undefined') {
         reasoningLow: 'Niedrig',
         reasoningMid: 'Mittel',
         reasoningHigh: 'Hoch',
+        reasoningXHigh: 'Extrem hoch',
 
         // Page title
         generationPageTitle: "Paiperwork - Generierung",
