@@ -382,6 +382,7 @@ if (typeof window.frenchTranslationsLoaded === 'undefined') {
         reasoningLow: 'Faible',
         reasoningMid: 'Moyen',
         reasoningHigh: 'Élevé',
+        reasoningXHigh: 'Très élevé',
 
         // Page title
         generationPageTitle: "Paiperwork - Génération",

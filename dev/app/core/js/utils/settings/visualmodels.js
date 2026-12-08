@@ -27,6 +27,7 @@ window.VISUAL_MODELS = [
     'qwen3.5',
     'qwen3.6',
     'qwen3.8',
+    'qwen4',
     // Qwen3-VL family (all variants are vision)
     'qwen3-vl',
     // Gemma4 family

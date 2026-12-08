@@ -1613,7 +1613,7 @@ class OllamaAPI {
 
         // Allow callers to explicitly force think on/off via `forceThink` (null = respect user setting)
         const thinkingEnabled = (typeof forceThink === 'boolean') ? forceThink : this._cachedThinkingEnabled;
-        // Reasoning-effort models (gpt-oss, Qwen3.8) are always treated as native thinking models
+        // Reasoning-effort models (gpt-oss, Qwen3.8, Qwen4) are always treated as native thinking models
         const supportsNativeThinking = !!(window.isThinkingModel && window.isThinkingModel(selectedModel)) ||
             !!(window.isReasoningEffortModel && window.isReasoningEffortModel(selectedModel));
 
@@ -2518,7 +2518,7 @@ class OllamaAPI {
                     : (localStorage.getItem('thinkingEnabled') === 'true');
 
             const thinkingEnabled = this._cachedThinkingEnabled;
-            // Reasoning-effort models (gpt-oss, Qwen3.8) are always treated as native thinking models
+            // Reasoning-effort models (gpt-oss, Qwen3.8, Qwen4) are always treated as native thinking models
             const supportsNativeThinking = !!(window.isThinkingModel && window.isThinkingModel(selectedModel)) ||
                 !!(window.isReasoningEffortModel && window.isReasoningEffortModel(selectedModel));
 
@@ -3059,24 +3059,15 @@ class OllamaAPI {
         }
 
         const selectedModel = document.getElementById('model-selector')?.value || '';
-        const baseModel = ((window.getBaseModelName ? window.getBaseModelName(selectedModel) : (selectedModel || '').toLowerCase()) || '').split(':')[0];
-        // Reasoning-effort models (gpt-oss family, Qwen3.8) expose a Low/Mid/High selector.
-        // Map the UI levels to each model's accepted reasoning_effort values:
+        // Reasoning-effort models (gpt-oss, Qwen3.8, Qwen4) expose a multi-level
+        // selector. The shared helper maps each UI level to the value forwarded
+        // in the Ollama reasoning directive:
         //   gpt-oss : low / medium / high
-        //   Qwen3.8 : low / medium / xhigh
+        //   Qwen3.8 : low / medium / xhigh  (mid -> medium, high -> xhigh)
+        //   Qwen4   : low / high / xhigh    (forwarded unchanged; default high, off via thinking toggle)
         const isReasoningEffortModel = !!(window.isReasoningEffortModel && window.isReasoningEffortModel(selectedModel));
-        const isQwen38 = baseModel.startsWith('qwen3.8');
-        const appliesReasoningPrefix = isReasoningEffortModel && !!reasoningLevel;
-        let reasoningKey = '';
-        if (appliesReasoningPrefix) {
-            if (reasoningLevel === 'mid') {
-                reasoningKey = 'medium';
-            } else if (reasoningLevel === 'high' && isQwen38) {
-                reasoningKey = 'xhigh';
-            } else {
-                reasoningKey = reasoningLevel;
-            }
-        }
+        const reasoningKey = (window.getReasoningEffortKey && window.getReasoningEffortKey(selectedModel, reasoningLevel)) || '';
+        const appliesReasoningPrefix = isReasoningEffortModel && !!reasoningKey;
 
         const cacheKey = [
             `sysRev:${this._getRevision(this.systemPromptRevision, hashedMasterKey)}`,
@@ -3179,7 +3170,7 @@ class OllamaAPI {
         // 4. Temporal context
         const finalPrompt = formattedBasePrompt + languageEnforcement + insightsString + temporalContext;
 
-        // If the gpt-oss reasoning selector is present and a level is set, prepend it to the system prompt
+        // If a reasoning-effort level is set, prepend it to the system prompt so it is sent with the Ollama request
         let finalPromptWithReasoning = finalPrompt;
         try {
             if (appliesReasoningPrefix) {
@@ -3187,7 +3178,7 @@ class OllamaAPI {
                 finalPromptWithReasoning = reasoningPrefix + finalPrompt;
             }
         } catch (e) {
-            console.warn('OllamaAPI: error applying gpt-oss reasoning prefix', e);
+            console.warn('OllamaAPI: error applying reasoning prefix', e);
         }
 
         /*console.log('OllamaAPI DEBUG: Final system prompt components:', {

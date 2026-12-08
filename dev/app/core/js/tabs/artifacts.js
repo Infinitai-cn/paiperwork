@@ -1345,9 +1345,10 @@ class ArtifactsWindow {
 	}
 
 	// Resolves the model-specific reasoning effort key for reasoning-effort models
-	// (gpt-oss family, Qwen3.8). Mirrors OllamaAPI.buildCompleteSystemPrompt:
+	// (gpt-oss, Qwen3.8, Qwen4). Mirrors OllamaAPI.buildCompleteSystemPrompt:
 	//   gpt-oss : low / medium / high
 	//   Qwen3.8 : low / medium / xhigh  (mid -> medium, high -> xhigh)
+	//   Qwen4   : low / high / xhigh    (forwarded unchanged; default high, off via thinking toggle)
 	// Returns '' for non reasoning-effort models or when no level is configured.
 	static buildArtifactReasoningEffort(model) {
 		if (!(window.isReasoningEffortModel && window.isReasoningEffortModel(model))) {
@@ -1379,21 +1380,11 @@ class ArtifactsWindow {
 			return '';
 		}
 
-		const baseModel = ((window.getBaseModelName ? window.getBaseModelName(model) : (model || '').toLowerCase()) || '').split(':')[0];
-		const isQwen38 = String(baseModel || '').startsWith('qwen3.8');
-		let reasoningKey = '';
-		if (reasoningLevel === 'mid') {
-			reasoningKey = 'medium';
-		} else if (reasoningLevel === 'high' && isQwen38) {
-			reasoningKey = 'xhigh';
-		} else {
-			reasoningKey = reasoningLevel;
-		}
-		return reasoningKey;
+		return (window.getReasoningEffortKey && window.getReasoningEffortKey(model, reasoningLevel)) || reasoningLevel;
 	}
 
 	// Builds the artifact system prompt, prepending the reasoning-effort directive
-	// (e.g. "reasoning:medium\n\n") for gpt-oss / Qwen3.8 when a level is selected.
+	// (e.g. "reasoning:xhigh\n\n") for gpt-oss / Qwen3.8 / Qwen4 when a level is selected.
 	static buildArtifactSystemPromptWithReasoning(model) {
 		const reasoningKey = this.buildArtifactReasoningEffort(model);
 		if (!reasoningKey) {

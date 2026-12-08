@@ -381,6 +381,7 @@ if (typeof window.chineseTranslationsLoaded === 'undefined') {
                 reasoningLow: '低',
                 reasoningMid: '中',
                 reasoningHigh: '高',
+                reasoningXHigh: '极高',
 
 
                 // Page title

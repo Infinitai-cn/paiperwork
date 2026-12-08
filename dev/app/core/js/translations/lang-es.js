@@ -380,6 +380,7 @@ if (typeof window.spanishTranslationsLoaded === 'undefined') {
         reasoningLow: 'Bajo',
         reasoningMid: 'Medio',
         reasoningHigh: 'Alto',
+        reasoningXHigh: 'Muy alto',
         
         // Page title
         generationPageTitle: "Paiperwork - Generación",

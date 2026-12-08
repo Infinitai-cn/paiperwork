@@ -387,6 +387,7 @@ if (typeof window.portugueseTranslationsLoaded === 'undefined') {
         reasoningLow: 'Baixo',
         reasoningMid: 'Médio',
         reasoningHigh: 'Alto',
+        reasoningXHigh: 'Muito alto',
 
         // Page title
         generationPageTitle: "Paiperwork - Geração",

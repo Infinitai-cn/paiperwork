@@ -1315,39 +1315,14 @@ class ChatTab {
                //console.log('🧠 ChatTab: Updating thinking toggle for model:', selectedModel);
                 this.updateThinkingToggleUI(selectedModel);
 
-                // Ensure the reasoning selector visibility reflects the newly selected model
+                // Ensure the reasoning selector levels match the newly selected model
                 try {
-                    const reasoningSelector = document.getElementById('gptoss-reasoning-selector');
-                    if (window.isReasoningEffortModel && window.isReasoningEffortModel(selectedModel)) {
-                        // ensure selector exists and default is set
-                            if (reasoningSelector) {
-                            reasoningSelector.style.display = '';
-                            if (!localStorage.getItem('gptOssReasoningLevel')) {
-                                // Programmatic initialization: set default to mid without firing user-only handlers
-                                localStorage.setItem('gptOssReasoningLevel', 'mid');
-                                const btn = reasoningSelector.querySelector('.gptoss-reasoning-btn[data-level="mid"]');
-                                if (btn) {
-                                    // update visuals
-                                    const siblings = reasoningSelector.querySelectorAll('.gptoss-reasoning-btn');
-                                    siblings.forEach(s => { s.classList.remove('active'); s.style.backgroundColor = ''; s.style.color = ''; });
-                                    btn.classList.add('active');
-                                    btn.style.backgroundColor = 'var(--accent-color, #4f46e5)';
-                                    btn.style.color = 'white';
-                                    // mirror to quick-access global for immediate reads by OllamaAPI
-                                    window.gptOssReasoningLevel = 'mid';
-                                    // notify other in-tab listeners if needed
-                                    window.dispatchEvent(new CustomEvent('gptOssReasoningChanged', { detail: { level: 'mid' } }));
-                                }
-                            }
-                        } else {
-                            // trigger creation via updateThinkingToggleUI if it's not in DOM
-                            setTimeout(() => this.updateThinkingToggleUI(selectedModel), 50);
-                        }
-                    } else {
-                        if (reasoningSelector) reasoningSelector.style.display = 'none';
+                    const isReasoningEffort = !!(window.isReasoningEffortModel && window.isReasoningEffortModel(selectedModel));
+                    if (!this.syncReasoningSelector(selectedModel, isReasoningEffort)) {
+                        setTimeout(() => this.updateThinkingToggleUI(selectedModel), 50);
                     }
                 } catch (e) {
-                    console.warn('ChatTab: error updating reasoning selector visibility on model change', e);
+                    console.warn('ChatTab: error updating reasoning selector on model change', e);
                 }
 
                 // Handle Gemma3 specific changes for image modal
@@ -3717,8 +3692,8 @@ class ChatTab {
             const supportsThinking = window.isThinkingModel && window.isThinkingModel(modelName);
             // Determine base model without quant suffix for special-casing
             const baseModelForCheck = (window.getBaseModelName && window.getBaseModelName(modelName)) || (modelName || '').toLowerCase();
-            // Reasoning-effort models (gpt-oss family, Qwen3.8) show a Low/Mid/High selector
-            // instead of a plain on/off toggle. Variants like 'gpt-oss:20b' / 'qwen3.8:27b' are detected here.
+            // Reasoning-effort models (gpt-oss, Qwen3.8, Qwen4) show a multi-level selector
+            // instead of a plain on/off toggle. Variants like 'gpt-oss:20b' / 'qwen4:30b' are detected here.
             const isReasoningEffortModel = !!(window.isReasoningEffortModel && window.isReasoningEffortModel(modelName));
             const shouldShowThinkingUI = !!supportsThinking || isReasoningEffortModel;
            //console.log('🧠 ChatTab: updateThinkingToggleUI model=', modelName, 'baseModelForCheck=', baseModelForCheck, 'supportsThinking=', supportsThinking, 'isReasoningEffortModel=', isReasoningEffortModel);
@@ -3773,7 +3748,7 @@ class ChatTab {
 
                 //  CRITICAL FIX: Load initial state BEFORE adding click handler
                 if (isReasoningEffortModel) {
-                    // reasoning-effort model (gpt-oss, Qwen3.8): always active and non-interactive
+                    // reasoning-effort model (gpt-oss, Qwen3.8, Qwen4): always active and non-interactive
                     thinkingButton.classList.add('active');
                     thinkingButton.style.backgroundColor = 'var(--accent-color, #4f46e5)';
                     thinkingButton.style.borderColor = 'var(--accent-color, #4f46e5)';
@@ -3871,7 +3846,7 @@ class ChatTab {
                     thinkingButton._thinkingClickHandler = _thinkingHandler;
                 }
 
-                // If this is a reasoning-effort model (gpt-oss, Qwen3.8), create a 3-state reasoning selector (Low/Mid/High) placed before the thinking button
+                // If this is a reasoning-effort model (gpt-oss, Qwen3.8, Qwen4), create a 3-state reasoning selector placed before the thinking button
                 if (isReasoningEffortModel) {
                     // Only create if it doesn't already exist
                     let reasoningSelector = document.getElementById('gptoss-reasoning-selector');
@@ -3882,65 +3857,10 @@ class ChatTab {
                         // Minimal inline layout to match surrounding controls
                         reasoningSelector.style.cssText = 'display:flex;gap:8px;margin:8px 16px;justify-content:center;align-items:center;';
 
-                        const levels = [
-                            { id: 'low', label: Lang.get('reasoningLow') || 'Low' },
-                            { id: 'mid', label: Lang.get('reasoningMid') || 'Mid' },
-                            { id: 'high', label: Lang.get('reasoningHigh') || 'High' }
-                        ];
-
-                        // Load saved level or default to mid
-                        const saved = localStorage.getItem('gptOssReasoningLevel') || 'mid';
-                        // Mirror into a window-level quick-access variable for immediate reads
-                        window.gptOssReasoningLevel = saved;
-
-                        levels.forEach(lv => {
-                            const btn = document.createElement('button');
-                            btn.type = 'button';
-                            btn.className = 'gptoss-reasoning-btn';
-                            btn.dataset.level = lv.id;
-                            btn.textContent = lv.label;
-                            btn.style.cssText = 'padding:6px 10px;border-radius:6px;border:1px solid var(--border-color);background:var(--button-bg);cursor:pointer;';
-                            if (lv.id === saved) {
-                                btn.classList.add('active');
-                                btn.style.backgroundColor = 'var(--accent-color, #4f46e5)';
-                                btn.style.color = 'white';
-                            }
-
-                            btn.addEventListener('click', (event) => {
-                                // Only allow interaction when gpt-oss is active
-                                const current = document.getElementById('gptoss-reasoning-selector');
-                                if (!current || current.style.display === 'none') return;
-                                // update visuals
-                                const siblings = current.querySelectorAll('.gptoss-reasoning-btn');
-                                siblings.forEach(s => {
-                                    s.classList.remove('active');
-                                    s.style.backgroundColor = '';
-                                    s.style.color = '';
-                                });
-                                btn.classList.add('active');
-                                btn.style.backgroundColor = 'var(--accent-color, #4f46e5)';
-                                btn.style.color = 'white';
-
-                                // persist selection
-                                localStorage.setItem('gptOssReasoningLevel', btn.dataset.level);
-                                // mirror to quick-access global for immediate reads by OllamaAPI
-                                window.gptOssReasoningLevel = btn.dataset.level;
-                                // notify other in-tab listeners if needed
-                                window.dispatchEvent(new CustomEvent('gptOssReasoningChanged', { detail: { level: btn.dataset.level } }));
-
-                                // If this is a real user click (not a programmatic .click()), trigger system-prompt-change flow
-                                try {
-                                    if (event && event.isTrusted && window.chatInstance && typeof window.chatInstance.handleSystemPromptChange === 'function') {
-                                        // Directly call the handler; the system prompt content is assembled later in buildCompleteSystemPrompt
-                                        window.chatInstance.handleSystemPromptChange();
-                                    }
-                                } catch (e) {
-                                    console.warn('ChatTab: error calling handleSystemPromptChange after reasoning change', e);
-                                }
-                            });
-
-                            reasoningSelector.appendChild(btn);
-                        });
+                        this.renderReasoningLevelButtons(reasoningSelector, modelName);
+                        const saved = localStorage.getItem('gptOssReasoningLevel') ||
+                            (window.getDefaultReasoningEffortLevel ? window.getDefaultReasoningEffortLevel(modelName) : 'mid');
+                        this.applyReasoningSelection(modelName, saved);
 
                         // Insert reasoning selector before the thinking button
                         if (targetContainer === chatTab) {
@@ -3954,8 +3874,7 @@ class ChatTab {
                             insertionAnchor.insertAdjacentElement('afterend', reasoningSelector);
                         }
                     } else {
-                        // ensure visible
-                        reasoningSelector.style.display = '';
+                        this.syncReasoningSelector(modelName, true);
                     }
                 }
 
@@ -3985,7 +3904,7 @@ class ChatTab {
             } else if (shouldShowThinkingUI && existingThinkingButton) {
                //console.log('🧠 ChatTab: Thinking toggle button already exists for supported model - updating state if needed');
 
-                // If the selected model is a reasoning-effort model (gpt-oss, Qwen3.8), enforce active + disabled state
+                // If the selected model is a reasoning-effort model (gpt-oss, Qwen3.8, Qwen4), enforce active + disabled state
                 if (isReasoningEffortModel) {
                     // Remove any existing click handler to ensure it cannot be toggled
                     try {
@@ -4070,39 +3989,13 @@ class ChatTab {
                         if (txt) txt.textContent = Lang.get('activateThinking') || 'Activate thinking';
                     }
                 }
-                // Manage the reasoning selector visibility for existing button updates
+                // Keep the reasoning selector in sync with the newly selected model
                 try {
-                    let reasoningSelector = document.getElementById('gptoss-reasoning-selector');
-                    if (isReasoningEffortModel) {
-                        // show or create if missing
-                        if (!reasoningSelector) {
-                            // trigger a fresh UI creation by calling updateThinkingToggleUI again after a small delay
-                            setTimeout(() => this.updateThinkingToggleUI(modelName), 50);
-                        } else {
-                            reasoningSelector.style.display = '';
-                            // ensure a saved default exists
-                            if (!localStorage.getItem('gptOssReasoningLevel')) {
-                                // Programmatic initialization: set default to mid without firing user-only handlers
-                                localStorage.setItem('gptOssReasoningLevel', 'mid');
-                                // update visuals
-                                const btn = reasoningSelector.querySelector('.gptoss-reasoning-btn[data-level="mid"]');
-                                if (btn) {
-                                    const siblings = reasoningSelector.querySelectorAll('.gptoss-reasoning-btn');
-                                    siblings.forEach(s => { s.classList.remove('active'); s.style.backgroundColor = ''; s.style.color = ''; });
-                                    btn.classList.add('active');
-                                    btn.style.backgroundColor = 'var(--accent-color, #4f46e5)';
-                                    btn.style.color = 'white';
-                                    window.gptOssReasoningLevel = 'mid';
-                                    window.dispatchEvent(new CustomEvent('gptOssReasoningChanged', { detail: { level: 'mid' } }));
-                                }
-                            }
-                        }
-                    } else {
-                        // hide if present
-                        if (reasoningSelector) reasoningSelector.style.display = 'none';
+                    if (!this.syncReasoningSelector(modelName, isReasoningEffortModel)) {
+                        setTimeout(() => this.updateThinkingToggleUI(modelName), 50);
                     }
                 } catch (e) {
-                    console.warn('ChatTab: error managing gpt-oss reasoning selector visibility', e);
+                    console.warn('ChatTab: error managing reasoning selector', e);
                 }
             } else {
                //console.log('🧠 ChatTab: Model does not support thinking, no button needed');
@@ -4110,6 +4003,92 @@ class ChatTab {
         }).catch(error => {
             console.error('🔍 ChatTab: Error checking Ollama version for thinking toggle:', error);
         });
+    }
+
+    createReasoningLevelButton(modelName, levelId) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'gptoss-reasoning-btn';
+        btn.dataset.level = levelId;
+        const labels = {
+            low: Lang.get('reasoningLow') || 'Low',
+            mid: Lang.get('reasoningMid') || 'Mid',
+            high: Lang.get('reasoningHigh') || 'High',
+            xhigh: Lang.get('reasoningXHigh') || 'XHigh'
+        };
+        btn.textContent = labels[levelId] || levelId;
+        btn.style.cssText = 'padding:6px 10px;border-radius:6px;border:1px solid var(--border-color);background:var(--button-bg);cursor:pointer;';
+
+        btn.addEventListener('click', (event) => {
+            const current = document.getElementById('gptoss-reasoning-selector');
+            if (!current || current.style.display === 'none') return;
+
+            this.applyReasoningSelection(modelName, levelId, true);
+
+            try {
+                if (event && event.isTrusted && window.chatInstance && typeof window.chatInstance.handleSystemPromptChange === 'function') {
+                    window.chatInstance.handleSystemPromptChange();
+                }
+            } catch (e) {
+                console.warn('ChatTab: error calling handleSystemPromptChange after reasoning change', e);
+            }
+        });
+
+        return btn;
+    }
+
+    renderReasoningLevelButtons(selector, modelName) {
+        const levels = (window.getReasoningEffortLevels && window.getReasoningEffortLevels(modelName)) || [];
+        const buttons = Array.from(selector.querySelectorAll('.gptoss-reasoning-btn'));
+        const currentLevels = buttons.map(btn => btn.dataset.level);
+        if (currentLevels.join(',') === levels.join(',')) return false;
+
+        buttons.forEach(btn => btn.remove());
+        levels.forEach(levelId => selector.appendChild(this.createReasoningLevelButton(modelName, levelId)));
+        return true;
+    }
+
+    applyReasoningSelection(modelName, level, notify = false) {
+        const normalized = window.getReasoningEffortLevel
+            ? window.getReasoningEffortLevel(modelName, level)
+            : String(level || '').toLowerCase().trim();
+        if (!normalized) return '';
+
+        localStorage.setItem('gptOssReasoningLevel', normalized);
+        window.gptOssReasoningLevel = normalized;
+
+        const selector = document.getElementById('gptoss-reasoning-selector');
+        if (selector) {
+            selector.querySelectorAll('.gptoss-reasoning-btn').forEach(btn => {
+                const active = btn.dataset.level === normalized;
+                btn.classList.toggle('active', active);
+                btn.style.backgroundColor = active ? 'var(--accent-color, #4f46e5)' : '';
+                btn.style.color = active ? 'white' : '';
+            });
+        }
+
+        if (notify) {
+            window.dispatchEvent(new CustomEvent('gptOssReasoningChanged', { detail: { level: normalized } }));
+        }
+
+        return normalized;
+    }
+
+    syncReasoningSelector(modelName, show) {
+        const selector = document.getElementById('gptoss-reasoning-selector');
+        if (!selector) return false;
+
+        if (!show) {
+            selector.style.display = 'none';
+            return true;
+        }
+
+        selector.style.display = '';
+        this.renderReasoningLevelButtons(selector, modelName);
+        const stored = localStorage.getItem('gptOssReasoningLevel') ||
+            (window.getDefaultReasoningEffortLevel ? window.getDefaultReasoningEffortLevel(modelName) : 'mid');
+        this.applyReasoningSelection(modelName, stored);
+        return true;
     }
 
     // Sets up all event listeners for UI controls, including prompt, context, and web search.
@@ -4802,7 +4781,7 @@ class ChatTab {
             }
         }
 
-        // --- Temporary thinking toggle for reasoning-effort models (gpt-oss, Qwen3.8) ---
+        // --- Temporary thinking toggle for reasoning-effort models (gpt-oss, Qwen3.8, Qwen4) ---
         // If the selected model is a reasoning-effort model, and thinking is currently disabled,
         // enable it temporarily in localStorage so streamprocessor can show native thinking
         // UI. We'll restore the previous values after the send finishes.
