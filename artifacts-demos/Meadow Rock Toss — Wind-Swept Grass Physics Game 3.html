@@ -1,0 +1,1046 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Meadow Rock Toss — Wind-Swept Grass Physics Game</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { width:100%; height:100%; overflow:hidden; background:#9ec7e8; font-family:'Segoe UI', system-ui, -apple-system, sans-serif; }
+  #app { position:fixed; inset:0; }
+  canvas { display:block; touch-action:none; cursor:crosshair; }
+  #vig { position:fixed; inset:0; pointer-events:none; z-index:5;
+         background:radial-gradient(ellipse at center, transparent 60%, rgba(18,38,24,.30) 100%); }
+  #hud { position:fixed; top:0; left:0; right:0; z-index:10; display:flex; justify-content:space-between;
+         align-items:flex-start; gap:10px; padding:12px 14px; pointer-events:none; flex-wrap:wrap; }
+  .panel { background:rgba(10,28,16,.55); backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px);
+           border:1px solid rgba(255,255,255,.22); border-radius:14px; color:#fff; padding:10px 14px;
+           box-shadow:0 6px 22px rgba(0,0,0,.28); }
+  #title h1 { font-size:clamp(14px,2.4vw,20px); font-weight:800; letter-spacing:.4px; text-shadow:0 2px 6px rgba(0,0,0,.4); }
+  #title p { font-size:clamp(10px,1.6vw,12.5px); opacity:.92; margin-top:5px; line-height:1.55; max-width:52ch; }
+  kbd { background:rgba(255,255,255,.16); border:1px solid rgba(255,255,255,.38); border-bottom-width:2px;
+        border-radius:5px; padding:1px 6px; font-family:inherit; font-size:.92em; white-space:nowrap; }
+  #stats { text-align:right; font-size:clamp(12px,1.8vw,15px); }
+  #stats .big { display:inline-block; font-size:clamp(20px,3.2vw,28px); font-weight:800; color:#ffd76a;
+                text-shadow:0 2px 8px rgba(0,0,0,.45); }
+  #stats .sub { opacity:.82; font-size:.85em; margin-top:2px; }
+  #soundBtn { pointer-events:auto; margin-top:8px; background:rgba(255,255,255,.14); color:#fff;
+              border:1px solid rgba(255,255,255,.32); border-radius:10px; padding:4px 12px; font-size:14px; cursor:pointer; }
+  #soundBtn:hover { background:rgba(255,255,255,.24); }
+  .bump { animation:bump .38s ease; }
+  @keyframes bump { 30% { transform:scale(1.4); } }
+  #throwBtn { position:fixed; z-index:11; left:50%; bottom:calc(18px + env(safe-area-inset-bottom));
+              transform:translateX(-50%); pointer-events:auto; border:none; cursor:pointer;
+              background:linear-gradient(180deg,#ffbe55,#f08c1c); color:#3a2405; font-weight:800; font-size:17px;
+              border-radius:999px; padding:14px 32px; box-shadow:0 10px 26px rgba(0,0,0,.38); }
+  #throwBtn:active { transform:translateX(-50%) scale(.93); }
+  @media (pointer:fine) { #throwBtn { display:none; } }
+  #loader { position:fixed; inset:0; z-index:50; display:flex; align-items:center; justify-content:center;
+            background:linear-gradient(180deg,#8fbde6,#cfe3f2); color:#1e3a26; font-size:18px; font-weight:600;
+            text-align:center; padding:20px; }
+</style>
+</head>
+<body>
+<div id="app" aria-hidden="true"></div>
+<div id="vig"></div>
+
+<div id="hud">
+  <div class="panel" id="title">
+    <h1>🐇 Meadow Rock Toss</h1>
+    <p>Aim with the mouse — press <kbd>Option ⌥</kbd> / <kbd>Alt</kbd> or <kbd>Click</kbd> to throw a rock.
+       Touch: drag to aim, lift to throw. <kbd>R</kbd> resets the meadow.</p>
+  </div>
+  <div class="panel" id="stats">
+    <div><span class="big" id="scoreVal" aria-live="polite">0</span> <span>popped</span></div>
+    <div class="sub">rabbits <span id="rabVal">0</span>/4 · rocks <span id="rockVal">0</span></div>
+    <button id="soundBtn" aria-pressed="false" aria-label="Toggle sound">🔊</button>
+  </div>
+</div>
+
+<button id="throwBtn" aria-label="Throw rock">🪨 Throw</button>
+<div id="loader">🌿 growing the meadow…</div>
+
+<script>
+  window.addEventListener('error', function(e){
+    var l = document.getElementById('loader');
+    if (l) l.textContent = '⚠ Could not start: ' + (e.message || 'check your connection and reload.');
+  });
+</script>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+
+/* ============================== CORE ============================== */
+const isTouch = window.matchMedia && matchMedia('(pointer:coarse)').matches;
+const params  = new URLSearchParams(location.search);
+const loader  = document.getElementById('loader');
+
+const renderer = new THREE.WebGLRenderer({ antialias:true, powerPreference:'high-performance' });
+let prTarget = Math.min(window.devicePixelRatio || 1, isTouch ? 1.6 : 2);
+let prCur = prTarget;
+renderer.setPixelRatio(prCur);
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+document.getElementById('app').appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const HORIZON = new THREE.Color(0xbfd8ef);
+scene.fog = new THREE.Fog(HORIZON, 70, 240);
+
+const camera = new THREE.PerspectiveCamera(55, innerWidth/innerHeight, 0.1, 1200);
+const camBase = new THREE.Vector3(0, 6.2, 17);
+camera.position.copy(camBase);
+camera.lookAt(0, 1.1, -8);
+
+const sunDir = new THREE.Vector3(-0.5, 0.68, -0.42).normalize();
+const sun = new THREE.DirectionalLight(0xfff1dc, 2.6);
+sun.position.copy(sunDir).multiplyScalar(100);
+sun.castShadow = true;
+sun.shadow.mapSize.set(isTouch ? 1024 : 2048, isTouch ? 1024 : 2048);
+Object.assign(sun.shadow.camera, { left:-62, right:62, top:62, bottom:-62, near:30, far:230 });
+sun.shadow.bias = -0.0004;
+sun.shadow.normalBias = 0.05;
+scene.add(sun, sun.target);
+scene.add(new THREE.HemisphereLight(0xbfd8ff, 0x6f8f4f, 0.75));
+const fill = new THREE.DirectionalLight(0xa8c4ff, 0.35);
+fill.position.set(30, 20, 40);
+scene.add(fill);
+
+/* ============================== SKY ============================== */
+const skyMat = new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false,
+  uniforms: { uSunDir:{ value: sunDir }, uHorizon:{ value: HORIZON }, uTime:{ value: 0 } },
+  vertexShader: `
+    varying vec3 vDir;
+    void main(){
+      vDir = position;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }`,
+  fragmentShader: `
+    uniform vec3 uSunDir; uniform vec3 uHorizon; uniform float uTime;
+    varying vec3 vDir;
+    float hash21(vec2 p){ p = fract(p * vec2(234.34, 435.345)); p += dot(p, p + 34.23); return fract(p.x * p.y); }
+    float vnoise(vec2 p){
+      vec2 i = floor(p), f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      return mix(mix(hash21(i), hash21(i + vec2(1.,0.)), f.x),
+                 mix(hash21(i + vec2(0.,1.)), hash21(i + vec2(1.,1.)), f.x), f.y);
+    }
+    float fbm(vec2 p){
+      float v = 0.0, a = 0.55;
+      mat2 rot = mat2(1.6, 1.2, -1.2, 1.6);
+      for (int i = 0; i < 5; i++){ v += a * vnoise(p); p = rot * p; a *= 0.5; }
+      return v;
+    }
+    void main(){
+      vec3 d = normalize(vDir);
+      float h = d.y;
+      vec3 col = mix(uHorizon * 1.05, vec3(0.16, 0.38, 0.78), pow(clamp(h, 0.0, 1.0), 0.52));
+      col = mix(col, uHorizon * 0.92, smoothstep(0.0, -0.18, h));
+      float sd = clamp(dot(d, uSunDir), 0.0, 1.0);
+      col += vec3(1.0, 0.82, 0.55) * (pow(sd, 300.0) * 1.1 + pow(sd, 20.0) * 0.22 + pow(sd, 3.0) * 0.10);
+      col += vec3(1.0, 0.97, 0.90) * smoothstep(0.99955, 0.9999, sd) * 2.6;
+      if (h > 0.012){
+        vec2 cuv = d.xz / (h + 0.16);
+        vec2 drift = vec2(uTime * 0.010, uTime * 0.004);
+        float f  = fbm(cuv * 0.50 + drift);
+        float f2 = fbm(cuv * 0.50 + drift + uSunDir.xz * 0.40 + 0.18);
+        float cov = smoothstep(0.54, 0.76, f) * smoothstep(0.012, 0.12, h);
+        float shade = clamp((f - f2) * 2.6, 0.0, 1.0);
+        vec3 cc = mix(vec3(1.04, 1.02, 0.99), vec3(0.60, 0.66, 0.76), shade * 0.75);
+        cc += vec3(1.0, 0.88, 0.66) * pow(sd, 6.0) * 0.30 * (1.0 - shade);
+        col = mix(col, cc, cov * 0.92);
+        float ci = fbm(cuv * 0.16 - drift * 1.7 + 7.31);
+        col = mix(col, vec3(1.0), smoothstep(0.62, 0.88, ci) * 0.16 * smoothstep(0.02, 0.22, h));
+      }
+      gl_FragColor = vec4(col, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`
+});
+const sky = new THREE.Mesh(new THREE.SphereGeometry(520, 32, 20), skyMat);
+sky.frustumCulled = false;
+scene.add(sky);
+
+/* ============================== GROUND ============================== */
+function makeGroundTexture(){
+  const c = document.createElement('canvas'); c.width = c.height = 512;
+  const x = c.getContext('2d');
+  x.fillStyle = '#57813a'; x.fillRect(0, 0, 512, 512);
+  const cols = ['#4d7433','#5f8c40','#679a46','#527d36','#6fa04b','#4a6f31'];
+  for (let i = 0; i < 9000; i++){
+    x.fillStyle = cols[(Math.random() * cols.length) | 0];
+    x.globalAlpha = 0.25 + Math.random() * 0.5;
+    const s = 1 + Math.random() * 3;
+    x.fillRect(Math.random() * 512, Math.random() * 512, s, s * (1 + Math.random() * 2));
+  }
+  x.globalAlpha = 0.12; x.fillStyle = '#86a84f';
+  for (let i = 0; i < 40; i++){
+    x.beginPath(); x.arc(Math.random() * 512, Math.random() * 512, 12 + Math.random() * 40, 0, 7); x.fill();
+  }
+  x.globalAlpha = 1;
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(30, 30);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  return t;
+}
+const ground = new THREE.Mesh(
+  new THREE.CircleGeometry(170, 72),
+  new THREE.MeshStandardMaterial({ map: makeGroundTexture(), roughness: 1, metalness: 0 })
+);
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+/* ============================== DENSE WINDY GRASS ============================== */
+const GRASS_RADIUS = 56;
+const GRASS_COUNT  = Math.min(400000, parseInt(params.get('grass')) || (isTouch ? 42000 : 140000));
+
+function createBladeGeometry(){
+  const SEG = 3, W = 0.13;
+  const pos = [], nrm = [], tip = [], idx = [];
+  for (let i = 0; i <= SEG; i++){
+    const t = i / SEG;
+    const half = W * 0.5 * (1 - t * 0.82);
+    const z = Math.sin(t * 1.35) * 0.10 * t;
+    pos.push(-half, t, z,  half, t, z);
+    nrm.push(0, 0.55, 0.84,  0, 0.55, 0.84);
+    tip.push(t, t);
+  }
+  for (let i = 0; i < SEG; i++){
+    const a = i * 2;
+    idx.push(a, a + 1, a + 2,  a + 1, a + 3, a + 2);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal',   new THREE.Float32BufferAttribute(nrm, 3));
+  g.setAttribute('aTipY',    new THREE.Float32BufferAttribute(tip, 1));
+  g.setIndex(idx);
+  return g;
+}
+
+const GU = {
+  uTime:    { value: 0 },
+  uWind:    { value: 1 },
+  uWindDir: { value: new THREE.Vector3(1, 0, 0.3).normalize() },
+  uSunDir:  { value: sunDir.clone() },
+  uSSSColor:{ value: new THREE.Color(0.50, 0.90, 0.20) },
+  uSSS:     { value: 1.0 },
+  uColBase: { value: new THREE.Color(0.10, 0.26, 0.07) },
+  uColTip:  { value: new THREE.Color(0.42, 0.66, 0.14) }
+};
+
+const WIND_FN = `
+vec3 grassWind(vec3 p, float t){
+  vec3 iPos = instanceMatrix[3].xyz;
+  float ph = iPos.x * 0.33 + iPos.z * 0.41;
+  float gust = 0.55 + 0.45 * sin(uTime * 0.55 + ph * 0.16) * sin(uTime * 0.21 + 1.7);
+  float sway = sin(uTime * 1.8 + ph + aRand.x * 6.2831);
+  float ripple = sin(uTime * 6.0 + ph * 2.3 + t * 3.5 + aRand.w * 12.0);
+  float amt = (sway * (0.35 + 0.45 * gust) + ripple * 0.12) * uWind;
+  vec3 c0 = instanceMatrix[0].xyz, c1 = instanceMatrix[1].xyz, c2 = instanceMatrix[2].xyz;
+  vec3 wl = vec3(dot(uWindDir, c0), dot(uWindDir, c1), dot(uWindDir, c2)) / max(dot(c0, c0), 0.0001);
+  wl = normalize(wl);
+  float bend = t * t;
+  p += normalize(wl) * (bend * amt * 0.45);
+  p.y -= bend * amt * 0.10;
+  return p;
+}`;
+
+const grassGeo = createBladeGeometry();
+{
+  const rand = new Float32Array(GRASS_COUNT * 4);
+  for (let i = 0; i < rand.length; i++) rand[i] = Math.random();
+  grassGeo.setAttribute('aRand', new THREE.InstancedBufferAttribute(rand, 4));
+}
+
+const grassMat = new THREE.MeshStandardMaterial({
+  color: 0xffffff, roughness: 0.85, metalness: 0, side: THREE.DoubleSide
+});
+grassMat.onBeforeCompile = (shader) => {
+  Object.assign(shader.uniforms, GU);
+  shader.vertexShader = `
+attribute float aTipY;
+attribute vec4 aRand;
+uniform float uTime;
+uniform float uWind;
+uniform vec3 uWindDir;
+varying float vGTip;
+varying float vGVar;
+varying vec3 vGWP;
+varying vec3 vGN;
+${WIND_FN}
+` + shader.vertexShader.replace('#include <begin_vertex>', `
+#include <begin_vertex>
+transformed = grassWind(transformed, aTipY);
+vGTip = aTipY;
+vGVar = aRand.y;
+vec4 gWP = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+vGWP = gWP.xyz;
+vGN = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal);
+`);
+  shader.fragmentShader = `
+uniform vec3 uSunDir;
+uniform vec3 uSSSColor;
+uniform float uSSS;
+uniform vec3 uColBase;
+uniform vec3 uColTip;
+varying float vGTip;
+varying float vGVar;
+varying vec3 vGWP;
+varying vec3 vGN;
+float gHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float gNoise(vec2 p){
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(gHash(i), gHash(i + vec2(1.,0.)), f.x),
+             mix(gHash(i + vec2(0.,1.)), gHash(i + vec2(1.,1.)), f.x), f.y);
+}
+` + shader.fragmentShader
+  .replace('#include <color_fragment>', `
+#include <color_fragment>
+float patchN = gNoise(vGWP.xz * 0.10) * 0.6 + gNoise(vGWP.xz * 0.021) * 0.4;
+vec3 gAlb = mix(uColBase, uColTip, smoothstep(0.02, 0.95, vGTip));
+gAlb = mix(gAlb, gAlb * vec3(1.35, 1.25, 0.55), patchN * 0.55);
+gAlb *= 0.8 + 0.45 * vGVar;
+diffuseColor.rgb *= gAlb;
+`)
+  .replace('#include <dithering_fragment>', `
+#include <dithering_fragment>
+vec3 gV = normalize(cameraPosition - vGWP);
+vec3 gL = normalize(uSunDir);
+float gBack = pow(clamp(dot(gV, -gL), 0.0, 1.0), 3.0);
+float gRim  = pow(1.0 - abs(dot(gV, normalize(vGN))), 2.5);
+float gAmt  = gBack * (0.30 + 0.70 * vGTip) + gRim * 0.12;
+gl_FragColor.rgb += uSSSColor * gAmt * uSSS * diffuseColor.rgb * 1.9;
+`);
+};
+
+const grassDepthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+grassDepthMat.onBeforeCompile = (shader) => {
+  Object.assign(shader.uniforms, GU);
+  shader.vertexShader = `
+attribute float aTipY;
+attribute vec4 aRand;
+uniform float uTime;
+uniform float uWind;
+uniform vec3 uWindDir;
+${WIND_FN}
+` + shader.vertexShader.replace('#include <begin_vertex>', `
+#include <begin_vertex>
+transformed = grassWind(transformed, aTipY);
+`);
+};
+
+const grass = new THREE.InstancedMesh(grassGeo, grassMat, GRASS_COUNT);
+{
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+  const p = new THREE.Vector3(), s = new THREE.Vector3();
+  for (let i = 0; i < GRASS_COUNT; i++){
+    const r = GRASS_RADIUS * Math.sqrt(Math.random());
+    const a = Math.random() * Math.PI * 2;
+    p.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+    e.set((Math.random() - 0.5) * 0.25, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.25);
+    q.setFromEuler(e);
+    const h = 0.45 + Math.pow(Math.random(), 1.6) * 0.75;
+    const w = 0.8 + Math.random() * 0.7;
+    s.set(w, h, w);
+    m.compose(p, q, s);
+    grass.setMatrixAt(i, m);
+  }
+  grass.instanceMatrix.needsUpdate = true;
+}
+grass.customDepthMaterial = grassDepthMat;
+grass.castShadow = true;
+grass.receiveShadow = true;
+grass.frustumCulled = false;
+scene.add(grass);
+
+/* ============================== FLOWERS & TREES ============================== */
+{
+  const fGeo = new THREE.IcosahedronGeometry(0.07, 0);
+  const palette = [0xffffff, 0xffd84d, 0xff7fa2, 0xff8a5c];
+  const per = Math.ceil((isTouch ? 160 : 320) / palette.length);
+  const m = new THREE.Matrix4();
+  for (const col of palette){
+    const mesh = new THREE.InstancedMesh(fGeo, new THREE.MeshStandardMaterial({ color: col, roughness: 0.55 }), per);
+    for (let i = 0; i < per; i++){
+      const r = 48 * Math.sqrt(Math.random()), a = Math.random() * Math.PI * 2;
+      m.makeScale(0.8 + Math.random() * 0.7, 0.8 + Math.random() * 0.7, 0.8 + Math.random() * 0.7);
+      m.setPosition(Math.cos(a) * r, 0.34 + Math.random() * 0.22, Math.sin(a) * r);
+      mesh.setMatrixAt(i, m);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+  }
+}
+
+const trees = [];
+{
+  const trunkGeo = new THREE.CylinderGeometry(0.18, 0.34, 3, 7);
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6e4c2e, roughness: 0.95 });
+  const blobGeo = new THREE.IcosahedronGeometry(1, 1);
+  const blobMats = [0x47762e, 0x558536, 0x619440, 0x4f7d33].map(c =>
+    new THREE.MeshStandardMaterial({ color: c, roughness: 0.9, flatShading: true }));
+  const spots = [[-16,-14,1.3],[14,-20,1.6],[-26,-30,1.8],[24,-8,1.1],[-9,-34,1.4],
+                 [30,-34,1.7],[-34,-10,1.2],[8,-46,2.0],[-22,4,1.0],[34,2,1.1]];
+  for (const [x, z, s] of spots){
+    const g = new THREE.Group();
+    const tr = new THREE.Mesh(trunkGeo, trunkMat);
+    tr.position.y = 1.5; tr.castShadow = tr.receiveShadow = true;
+    g.add(tr);
+    const n = 3 + ((Math.random() * 2) | 0);
+    for (let i = 0; i < n; i++){
+      const b = new THREE.Mesh(blobGeo, blobMats[i % blobMats.length]);
+      b.scale.setScalar(0.9 + Math.random() * 0.9);
+      b.position.set((Math.random() - 0.5) * 1.6, 2.9 + Math.random() * 1.5, (Math.random() - 0.5) * 1.6);
+      b.castShadow = b.receiveShadow = true;
+      g.add(b);
+    }
+    g.position.set(x, 0, z);
+    g.scale.setScalar(s);
+    g.rotation.y = Math.random() * Math.PI * 2;
+    scene.add(g);
+    trees.push(g);
+  }
+}
+
+/* drifting pollen motes */
+const motes = (() => {
+  const N = 120, arr = new Float32Array(N * 3);
+  for (let i = 0; i < N; i++){
+    arr[i*3]   = (Math.random() - 0.5) * 90;
+    arr[i*3+1] = 0.5 + Math.random() * 5;
+    arr[i*3+2] = -55 + Math.random() * 80;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+  const p = new THREE.Points(g, new THREE.PointsMaterial({
+    color: 0xfff6d8, size: 0.07, transparent: true, opacity: 0.5, depthWrite: false
+  }));
+  p.frustumCulled = false;
+  scene.add(p);
+  return p;
+})();
+
+/* ============================== PARTICLES (explosions) ============================== */
+const PMAX = 800;
+const pPos = new Float32Array(PMAX * 3);
+const pCol = new Float32Array(PMAX * 3);
+const pSize = new Float32Array(PMAX);
+const pAlpha = new Float32Array(PMAX);
+const pVel = new Float32Array(PMAX * 3);
+const pLife = new Float32Array(PMAX);
+const pMaxLife = new Float32Array(PMAX);
+const pGrav = new Float32Array(PMAX);
+for (let i = 0; i < PMAX; i++) pPos[i*3+1] = -999;
+let pCursor = 0;
+
+const pGeo = new THREE.BufferGeometry();
+pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3).setUsage(THREE.DynamicDrawUsage));
+pGeo.setAttribute('aColor',   new THREE.BufferAttribute(pCol, 3).setUsage(THREE.DynamicDrawUsage));
+pGeo.setAttribute('aSize',    new THREE.BufferAttribute(pSize, 1).setUsage(THREE.DynamicDrawUsage));
+pGeo.setAttribute('aAlpha',   new THREE.BufferAttribute(pAlpha, 1).setUsage(THREE.DynamicDrawUsage));
+
+const pMat = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false,
+  vertexShader: `
+    attribute float aSize; attribute vec3 aColor; attribute float aAlpha;
+    varying vec3 vC; varying float vA;
+    void main(){
+      vC = aColor; vA = aAlpha;
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      gl_PointSize = aSize * (700.0 / max(-mv.z, 0.1));
+      gl_Position = projectionMatrix * mv;
+    }`,
+  fragmentShader: `
+    varying vec3 vC; varying float vA;
+    void main(){
+      float d = length(gl_PointCoord - 0.5);
+      float a = smoothstep(0.5, 0.18, d) * vA;
+      if (a < 0.02) discard;
+      gl_FragColor = vec4(vC, a);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`
+});
+const particlePoints = new THREE.Points(pGeo, pMat);
+particlePoints.frustumCulled = false;
+scene.add(particlePoints);
+
+const WHITE = new THREE.Color(1, 1, 1);
+const C_DUST = new THREE.Color(0x9b8a6a);
+const _bc = new THREE.Color();
+
+function spawnBurst(center, color, count, fluffColor){
+  const fc = fluffColor || WHITE;
+  for (let n = 0; n < count; n++){
+    const j = pCursor; pCursor = (pCursor + 1) % PMAX;
+    const i3 = j * 3;
+    pPos[i3]   = center.x + (Math.random() - 0.5) * 0.25;
+    pPos[i3+1] = center.y + 0.10 + (Math.random() - 0.5) * 0.25;
+    pPos[i3+2] = center.z + (Math.random() - 0.5) * 0.25;
+    const th = Math.random() * Math.PI * 2;
+    const ph = Math.acos(2 * Math.random() - 1);
+    const sp = 1.5 + Math.random() * 4.0;
+    pVel[i3]   = Math.sin(ph) * Math.cos(th) * sp;
+    pVel[i3+1] = Math.abs(Math.cos(ph)) * sp * 0.9 + 2.2;
+    pVel[i3+2] = Math.sin(ph) * Math.sin(th) * sp;
+    const fluff = Math.random() < (fluffColor ? 0.20 : 0.35);
+    _bc.copy(fluff ? fc : color).multiplyScalar(0.85 + Math.random() * 0.3);
+    pCol[i3] = _bc.r; pCol[i3+1] = _bc.g; pCol[i3+2] = _bc.b;
+    pSize[j] = fluff ? 0.22 + Math.random() * 0.20 : 0.07 + Math.random() * 0.09;
+    pMaxLife[j] = fluff ? 0.9 + Math.random() * 0.5 : 0.6 + Math.random() * 0.5;
+    pLife[j] = pMaxLife[j];
+    pGrav[j] = fluff ? 1.2 : 9.0;
+    pAlpha[j] = 1;
+  }
+  pGeo.attributes.aColor.needsUpdate = true;
+  pGeo.attributes.aSize.needsUpdate = true;
+}
+
+function updateParticles(dt){
+  for (let j = 0; j < PMAX; j++){
+    if (pLife[j] <= 0) continue;
+    pLife[j] -= dt;
+    const i3 = j * 3;
+    pVel[i3+1] -= pGrav[j] * dt;
+    const dr = pGrav[j] < 5 ? (1 - 1.8 * dt) : (1 - 0.4 * dt);
+    pVel[i3] *= dr; pVel[i3+1] *= dr; pVel[i3+2] *= dr;
+    pPos[i3]   += pVel[i3]   * dt;
+    pPos[i3+1] += pVel[i3+1] * dt;
+    pPos[i3+2] += pVel[i3+2] * dt;
+    if (pPos[i3+1] < 0.03 && pVel[i3+1] < 0){
+      pPos[i3+1] = 0.03; pVel[i3+1] *= -0.25; pVel[i3] *= 0.6; pVel[i3+2] *= 0.6;
+    }
+    const k = Math.max(pLife[j] / pMaxLife[j], 0);
+    pAlpha[j] = k * k * (3 - 2 * k);
+  }
+  pGeo.attributes.position.needsUpdate = true;
+  pGeo.attributes.aAlpha.needsUpdate = true;
+}
+
+/* explosion flash sprites */
+const flashTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const x = c.getContext('2d');
+  const g = x.createRadialGradient(64, 64, 4, 64, 64, 62);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.35, 'rgba(255,240,200,0.7)');
+  g.addColorStop(1, 'rgba(255,240,200,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+})();
+const flashes = [];
+for (let i = 0; i < 5; i++){
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: flashTex, color: 0xffe9c4, transparent: true,
+    blending: THREE.AdditiveBlending, depthWrite: false
+  }));
+  s.visible = false;
+  scene.add(s);
+  flashes.push({ s, t: 1 });
+}
+function flashAt(p){
+  const f = flashes.find(f => f.t >= 1) || flashes[0];
+  f.t = 0; f.s.visible = true; f.s.position.copy(p);
+}
+function updateFlashes(dt){
+  for (const f of flashes){
+    if (f.t >= 1) continue;
+    f.t += dt / 0.3;
+    if (f.t >= 1){ f.s.visible = false; continue; }
+    f.s.scale.setScalar(0.6 + f.t * 3.4);
+    f.s.material.opacity = 1 - f.t;
+  }
+}
+
+/* ============================== RABBITS ============================== */
+const MAX_RABBITS = 4;
+const sphereGeo = new THREE.SphereGeometry(1, 14, 11);
+
+function makeEar(side, mat, pink){
+  const g = new THREE.Group();
+  const outer = new THREE.Mesh(sphereGeo, mat);
+  outer.scale.set(0.055, 0.20, 0.095); outer.position.y = 0.19; outer.castShadow = true;
+  const inner = new THREE.Mesh(sphereGeo, pink);
+  inner.scale.set(0.030, 0.145, 0.05); inner.position.set(0, 0.19, 0.045);
+  g.add(outer, inner);
+  g.position.set(0.075 * side, 0.60, 0.24);
+  g.rotation.z = -0.16 * side;
+  g.rotation.x = -0.12;
+  return g;
+}
+
+function buildRabbit(){
+  const group = new THREE.Group();
+  const presets = [0xf1ebe1, 0xa89a89, 0x8a6240, 0xd8c5a6, 0x6b5d4f, 0xb9b3ab];
+  const fur = new THREE.Color(presets[(Math.random() * presets.length) | 0]);
+  const mat   = new THREE.MeshStandardMaterial({ color: fur, roughness: 0.92 });
+  const pink  = new THREE.MeshStandardMaterial({ color: 0xe39aa8, roughness: 0.85 });
+  const black = new THREE.MeshStandardMaterial({ color: 0x14100d, roughness: 0.35 });
+  const white = new THREE.MeshStandardMaterial({ color: 0xf7f4ee, roughness: 0.9 });
+  const add = (geo, m, sx, sy, sz, x, y, z) => {
+    const mesh = new THREE.Mesh(geo, m);
+    mesh.scale.set(sx, sy, sz);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    group.add(mesh);
+    return mesh;
+  };
+  add(sphereGeo, mat,   0.30, 0.27, 0.42,  0,     0.32,  0);
+  add(sphereGeo, mat,   0.185, 0.185, 0.185, 0,   0.52,  0.30);
+  add(sphereGeo, white, 0.09, 0.09, 0.09,  0,     0.33, -0.40);
+  add(sphereGeo, black, 0.030, 0.034, 0.030,  0.085, 0.565, 0.45);
+  add(sphereGeo, black, 0.030, 0.034, 0.030, -0.085, 0.565, 0.45);
+  add(sphereGeo, pink,  0.024, 0.020, 0.020,  0,     0.49,  0.48);
+  const earL = makeEar(1, mat, pink);
+  const earR = makeEar(-1, mat, pink);
+  group.add(earL, earR);
+  const scale = 0.85 + Math.random() * 0.3;
+  group.scale.setScalar(scale);
+  return { group, earL, earR, fur, scale };
+}
+
+const rabbits = [];
+function resetRabbit(r, spread){
+  const a = Math.random() * Math.PI * 2;
+  if (spread){
+    const rr = 10 + Math.random() * 34;
+    r.pos.set(Math.cos(a) * rr, 0, Math.sin(a) * rr);
+  } else {
+    r.pos.set(Math.cos(a) * 56, 0, Math.sin(a) * 56);
+  }
+  const ta = a + Math.PI + (Math.random() - 0.5) * 1.8;
+  const tr = Math.random() * 14;
+  r.goal.set(Math.cos(ta) * tr, 0, Math.sin(ta) * tr);
+  r.dir.copy(r.goal).sub(r.pos).setY(0);
+  if (r.dir.lengthSq() < 0.01) r.dir.set(1, 0, 0);
+  r.dir.normalize();
+  r.speed = 2.0 + Math.random() * 1.7;
+  r.phase = Math.random() * 20;
+  r.wob = Math.random() * 20;
+  r.alive = true;
+  r.group.visible = true;
+  r.group.position.copy(r.pos);
+}
+for (let i = 0; i < MAX_RABBITS; i++){
+  const b = buildRabbit();
+  scene.add(b.group);
+  const r = Object.assign(b, {
+    pos: new THREE.Vector3(), goal: new THREE.Vector3(), dir: new THREE.Vector3(),
+    speed: 2, phase: 0, wob: 0, alive: true, respawnAt: 0
+  });
+  resetRabbit(r, true);
+  rabbits.push(r);
+}
+
+let shake = 0;
+function explodeRabbit(r){
+  r.alive = false;
+  r.group.visible = false;
+  r.respawnAt = elapsed + 2.5 + Math.random() * 2.5;
+  _c1.copy(r.group.position); _c1.y += 0.45;
+  spawnBurst(_c1, r.fur, isTouch ? 36 : 54);
+  flashAt(_c1);
+  shake = Math.min(1, shake + 0.55);
+  score++;
+  scoreVal.textContent = score;
+  bump(scoreVal);
+  sPop();
+}
+
+function updateRabbits(dt){
+  let aliveCount = 0;
+  for (const r of rabbits){
+    if (!r.alive){
+      if (elapsed >= r.respawnAt) resetRabbit(r, false);
+      continue;
+    }
+    aliveCount++;
+    r.phase += dt * r.speed * 3.3;
+    r.pos.addScaledVector(r.dir, dt * r.speed);
+    const px = -r.dir.z, pz = r.dir.x;
+    const w = Math.sin(elapsed * 1.4 + r.wob) * 0.5;
+    const hop = Math.abs(Math.sin(r.phase));
+    r.group.position.x = r.pos.x + px * w * 0.6;
+    r.group.position.z = r.pos.z + pz * w * 0.6;
+    r.group.position.y = hop * 0.4 * r.scale;
+    const cw = Math.cos(elapsed * 1.4 + r.wob) * 0.15;
+    r.group.rotation.y = Math.atan2(r.dir.x + px * cw, r.dir.z + pz * cw);
+    r.group.rotation.x = (0.5 - hop) * 0.3;
+    const sy = 1 + (hop - 0.5) * 0.10;
+    r.group.scale.set(r.scale, r.scale * sy, r.scale);
+    const flop = Math.sin(r.phase * 0.9 + 1.0) * 0.14;
+    r.earL.rotation.x = -0.12 + flop;
+    r.earR.rotation.x = -0.12 - flop;
+    if (r.pos.x * r.pos.x + r.pos.z * r.pos.z > 3600) resetRabbit(r, false);
+  }
+  rabVal.textContent = aliveCount;
+}
+
+/* ============================== ROCKS & BALLISTICS ============================== */
+const GRAV = 24;
+const rockGeo = (() => {
+  const g = new THREE.DodecahedronGeometry(0.24, 0);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++){
+    p.setXYZ(i,
+      p.getX(i) * (1 + (Math.random() - 0.5) * 0.35),
+      p.getY(i) * (1 + (Math.random() - 0.5) * 0.35),
+      p.getZ(i) * (1 + (Math.random() - 0.5) * 0.35));
+  }
+  return g;
+})();
+const rockMat = new THREE.MeshStandardMaterial({ color: 0x9a9aa2, roughness: 0.9, flatShading: true });
+
+const rocks = [];
+for (let i = 0; i < 12; i++){
+  const mesh = new THREE.Mesh(rockGeo, rockMat);
+  mesh.castShadow = true;
+  mesh.visible = false;
+  scene.add(mesh);
+  rocks.push({ mesh, vel: new THREE.Vector3(), av: new THREE.Vector3(),
+               life: 0, bounces: 0, active: false, radius: 0.24 });
+}
+function getFreeRock(){ return rocks.find(r => !r.active) || rocks[0]; }
+
+const _fwd = new THREE.Vector3();
+const throwOrigin = new THREE.Vector3();
+function computeOrigin(){
+  camera.getWorldDirection(_fwd);
+  throwOrigin.copy(camera.position).addScaledVector(_fwd, 1.5);
+  throwOrigin.y = Math.max(throwOrigin.y - 1.05, 0.6);
+  return throwOrigin;
+}
+
+let lastThrow = -10;
+function tryThrow(){
+  if (elapsed - lastThrow < 0.28) return;
+  lastThrow = elapsed;
+  const rock = getFreeRock();
+  const o = computeOrigin();
+  const d = o.distanceTo(aimPoint);            /* THREE.Vector3 — lands exactly on the aim point */
+  const T = THREE.MathUtils.clamp(d / 26, 0.5, 1.5);
+  rock.vel.copy(aimPoint).sub(o).divideScalar(T);
+  rock.vel.y += 0.5 * GRAV * T;                /* ballistic solve: y(T) == aimPoint.y */
+  rock.mesh.position.copy(o);
+  rock.mesh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+  rock.av.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14);
+  const s = 0.8 + Math.random() * 0.5;
+  rock.mesh.scale.setScalar(s);
+  rock.radius = 0.24 * s;
+  rock.life = 0; rock.bounces = 0; rock.active = true;
+  rock.mesh.visible = true;
+  sWhoosh();
+}
+
+const _c1 = new THREE.Vector3();
+function updateRocks(dt){
+  let active = 0;
+  for (const r of rocks){
+    if (!r.active) continue;
+    active++;
+    r.life += dt;
+    r.vel.y -= GRAV * dt;
+    r.mesh.position.addScaledVector(r.vel, dt);
+    r.mesh.rotation.x += r.av.x * dt;
+    r.mesh.rotation.y += r.av.y * dt;
+    r.mesh.rotation.z += r.av.z * dt;
+    let hit = false;
+    for (const rb of rabbits){
+      if (!rb.alive) continue;
+      _c1.set(rb.group.position.x, rb.group.position.y + 0.42 * rb.scale, rb.group.position.z);
+      if (r.mesh.position.distanceToSquared(_c1) < 0.42){
+        explodeRabbit(rb);
+        hit = true;
+        break;
+      }
+    }
+    if (hit){ r.active = false; r.mesh.visible = false; continue; }
+    const p = r.mesh.position;
+    if (p.y < r.radius){
+      p.y = r.radius;
+      if (r.vel.length() > 4.5 && r.bounces < 2){
+        r.vel.y = Math.abs(r.vel.y) * 0.35;
+        r.vel.x *= 0.55; r.vel.z *= 0.55;
+        r.av.multiplyScalar(0.6);
+        r.bounces++;
+        spawnBurst(p, C_DUST, 6, C_DUST);
+        sThud();
+      } else {
+        spawnBurst(p, C_DUST, 4, C_DUST);
+        r.active = false; r.mesh.visible = false;
+      }
+    }
+    if (r.life > 6 || Math.abs(p.x) > 90 || Math.abs(p.z) > 90){
+      r.active = false; r.mesh.visible = false;
+    }
+  }
+  rockVal.textContent = active;
+}
+
+/* ============================== AIM / RETICLE / TRAJECTORY ============================== */
+const aimPoint = new THREE.Vector3(0, 0.05, -6);
+let aimAssisted = false;
+const ndc = new THREE.Vector2();
+const ray = new THREE.Raycaster();
+const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const _aimTmp = new THREE.Vector3();
+
+function updateAim(cx, cy){
+  ndc.set((cx / innerWidth) * 2 - 1, -(cy / innerHeight) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  const hit = ray.ray.intersectPlane(groundPlane, _aimTmp);
+  if (hit){
+    const d = Math.hypot(_aimTmp.x, _aimTmp.z);
+    if (d > 60) _aimTmp.multiplyScalar(60 / d);
+    aimPoint.set(_aimTmp.x, 0.05, _aimTmp.z);
+  }
+  aimAssisted = false;
+  for (const r of rabbits){
+    if (!r.alive) continue;
+    const dx = r.pos.x - aimPoint.x, dz = r.pos.z - aimPoint.z;
+    if (dx * dx + dz * dz < 3.0){
+      aimPoint.set(r.pos.x, 0.05, r.pos.z);
+      aimAssisted = true;
+      break;
+    }
+  }
+}
+
+const ringMat = new THREE.MeshBasicMaterial({
+  color: 0xffffff, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false
+});
+const dotMat = ringMat.clone();
+const reticle = new THREE.Group();
+const ring = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.55, 40), ringMat);
+ring.rotation.x = -Math.PI / 2;
+const dot = new THREE.Mesh(new THREE.CircleGeometry(0.07, 16), dotMat);
+dot.rotation.x = -Math.PI / 2;
+dot.position.y = 0.001;
+reticle.add(ring, dot);
+reticle.position.set(aimPoint.x, 0.07, aimPoint.z);
+scene.add(reticle);
+
+const TRAJ_N = 16;
+const trajPos = new Float32Array(TRAJ_N * 3);
+const trajGeo = new THREE.BufferGeometry();
+trajGeo.setAttribute('position', new THREE.BufferAttribute(trajPos, 3).setUsage(THREE.DynamicDrawUsage));
+const traj = new THREE.Points(trajGeo, new THREE.PointsMaterial({
+  color: 0xffffff, size: 0.12, transparent: true, opacity: 0.5, depthWrite: false
+}));
+traj.frustumCulled = false;
+scene.add(traj);
+
+const _tv = new THREE.Vector3();
+function updateAimUI(){
+  const o = computeOrigin();
+  const d = o.distanceTo(aimPoint);
+  const T = THREE.MathUtils.clamp(d / 26, 0.5, 1.5);
+  _tv.copy(aimPoint).sub(o).divideScalar(T);
+  const vy = _tv.y + 0.5 * GRAV * T;
+  for (let i = 0; i < TRAJ_N; i++){
+    const t = T * (i / (TRAJ_N - 1));
+    trajPos[i*3]   = o.x + _tv.x * t;
+    trajPos[i*3+1] = Math.max(0.05, o.y + vy * t - 0.5 * GRAV * t * t);
+    trajPos[i*3+2] = o.z + _tv.z * t;
+  }
+  trajGeo.attributes.position.needsUpdate = true;
+  reticle.position.set(aimPoint.x, 0.07, aimPoint.z);
+  const pulse = 1 + Math.sin(elapsed * 6) * 0.07;
+  reticle.scale.setScalar(aimAssisted ? pulse * 1.25 : pulse);
+  const col = aimAssisted ? 0xffa63e : 0xffffff;
+  ringMat.color.setHex(col); dotMat.color.setHex(col);
+  ringMat.opacity = aimAssisted ? 0.95 : 0.7;
+  trajMatRef.opacity = aimAssisted ? 0.7 : 0.5;
+}
+const trajMatRef = traj.material;
+
+/* ============================== AUDIO ============================== */
+let AC = null, muted = false, noiseB = null;
+function initAudio(){
+  try {
+    if (!AC){
+      AC = new (window.AudioContext || window.webkitAudioContext)();
+      const len = AC.sampleRate;
+      noiseB = AC.createBuffer(1, len, AC.sampleRate);
+      const d = noiseB.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    }
+    if (AC.state === 'suspended') AC.resume();
+  } catch (e) { /* audio unavailable */ }
+}
+function sWhoosh(){
+  if (!AC || muted) return;
+  try {
+    const t = AC.currentTime;
+    const src = AC.createBufferSource(); src.buffer = noiseB;
+    const bp = AC.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 1.2;
+    bp.frequency.setValueAtTime(300, t);
+    bp.frequency.exponentialRampToValueAtTime(1400, t + 0.25);
+    const g = AC.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.16, t + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+    src.connect(bp); bp.connect(g); g.connect(AC.destination);
+    src.start(t); src.stop(t + 0.32);
+  } catch (e) {}
+}
+function sPop(){
+  if (!AC || muted) return;
+  try {
+    const t = AC.currentTime;
+    const src = AC.createBufferSource(); src.buffer = noiseB;
+    const lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900;
+    const g = AC.createGain();
+    g.gain.setValueAtTime(0.35, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+    src.connect(lp); lp.connect(g); g.connect(AC.destination);
+    src.start(t); src.stop(t + 0.25);
+    const o = AC.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(170, t);
+    o.frequency.exponentialRampToValueAtTime(50, t + 0.22);
+    const g2 = AC.createGain();
+    g2.gain.setValueAtTime(0.3, t);
+    g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
+    o.connect(g2); g2.connect(AC.destination);
+    o.start(t); o.stop(t + 0.28);
+  } catch (e) {}
+}
+function sThud(){
+  if (!AC || muted) return;
+  try {
+    const t = AC.currentTime;
+    const src = AC.createBufferSource(); src.buffer = noiseB;
+    const lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 260;
+    const g = AC.createGain();
+    g.gain.setValueAtTime(0.10, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
+    src.connect(lp); lp.connect(g); g.connect(AC.destination);
+    src.start(t); src.stop(t + 0.12);
+  } catch (e) {}
+}
+const soundBtn = document.getElementById('soundBtn');
+soundBtn.addEventListener('click', () => {
+  muted = !muted;
+  soundBtn.textContent = muted ? '🔇' : '🔊';
+  soundBtn.setAttribute('aria-pressed', String(muted));
+});
+
+/* ============================== INPUT ============================== */
+function bump(el){ el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump'); }
+
+window.addEventListener('pointermove', e => updateAim(e.clientX, e.clientY));
+window.addEventListener('pointerdown', e => {
+  initAudio();
+  updateAim(e.clientX, e.clientY);
+  if (e.pointerType === 'mouse' && e.button === 0) tryThrow();
+});
+window.addEventListener('pointerup', e => {
+  if (e.pointerType !== 'mouse') tryThrow();
+});
+window.addEventListener('keydown', e => {
+  if (e.key === 'Alt'){ e.preventDefault(); initAudio(); tryThrow(); }
+  if (e.code === 'KeyR') resetGame();
+});
+window.addEventListener('keyup', e => { if (e.key === 'Alt') e.preventDefault(); });
+document.getElementById('throwBtn').addEventListener('click', () => { initAudio(); tryThrow(); });
+
+const scoreVal = document.getElementById('scoreVal');
+const rabVal = document.getElementById('rabVal');
+const rockVal = document.getElementById('rockVal');
+let score = 0;
+
+function resetGame(){
+  score = 0;
+  scoreVal.textContent = '0';
+  shake = 0;
+  for (const r of rocks){ r.active = false; r.mesh.visible = false; }
+  for (const r of rabbits) resetRabbit(r, true);
+}
+
+window.addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+/* ============================== ADAPTIVE QUALITY ============================== */
+let ftAcc = 0, ftN = 0, degrade = 0;
+function qualityTick(dt){
+  ftAcc += dt; ftN++;
+  if (ftAcc < 2) return;
+  const avg = ftAcc / ftN;
+  ftAcc = 0; ftN = 0;
+  if (avg > 0.030 && prCur > 0.7){
+    prCur = Math.max(0.7, prCur - 0.25);
+    renderer.setPixelRatio(prCur);
+    degrade++;
+    if (degrade === 2) grass.castShadow = false;
+  } else if (avg < 0.017 && prCur < prTarget){
+    prCur = Math.min(prTarget, prCur + 0.1);
+    renderer.setPixelRatio(prCur);
+  }
+}
+
+/* ============================== MAIN LOOP ============================== */
+const clock = new THREE.Clock();
+let elapsed = 0;
+let loaded = false;
+
+function animate(){
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  elapsed += dt;
+
+  GU.uTime.value = elapsed;
+  skyMat.uniforms.uTime.value = elapsed;
+  const wa = 0.7 + Math.sin(elapsed * 0.11) * 0.5 + Math.sin(elapsed * 0.043) * 0.3;
+  GU.uWindDir.value.set(Math.cos(wa), 0, Math.sin(wa)).normalize();
+  GU.uWind.value = 0.8 + 0.5 * Math.sin(elapsed * 0.47) * Math.sin(elapsed * 0.19 + 2.1)
+                     + 0.2 * Math.sin(elapsed * 0.93 + 0.7);
+
+  updateRabbits(dt);
+  updateRocks(dt);
+  updateParticles(dt);
+  updateFlashes(dt);
+  updateAimUI();
+
+  for (let i = 0; i < trees.length; i++) trees[i].rotation.z = Math.sin(elapsed * 0.6 + i * 1.7) * 0.006;
+  motes.position.x = Math.sin(elapsed * 0.07) * 3;
+  motes.position.y = Math.sin(elapsed * 0.11) * 0.4;
+
+  shake = Math.max(0, shake - dt * 2.2);
+  camera.position.set(
+    camBase.x + (Math.random() - 0.5) * shake * 0.25,
+    camBase.y + (Math.random() - 0.5) * shake * 0.25,
+    camBase.z
+  );
+  camera.lookAt(0, 1.1, -8);
+  sky.position.copy(camera.position);
+
+  renderer.render(scene, camera);
+  qualityTick(dt);
+
+  if (!loaded){
+    loaded = true;
+    if (loader) loader.remove();
+  }
+}
+animate();
+</script>
+
+</body></html>

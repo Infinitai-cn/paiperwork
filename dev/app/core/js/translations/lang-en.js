@@ -404,6 +404,8 @@ if (typeof window.englishTranslationsLoaded === 'undefined') {
     retrievingModelContext: 'Retrieving model max context size...',
         contextSizeLabel: "Context size:",
         contextRemainingLabel: "Context remaining: ",
+        autoCompactLabel: "Auto-compact on context limit",
+        contextCompactedNotice: "Context compacted - continuing with a summary of the earlier conversation.",
         systemPromptLabel: "System prompt",
         saveButton: "Save",
         savingButton: "Saving...",

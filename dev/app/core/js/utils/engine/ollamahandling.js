@@ -38,6 +38,8 @@ class OllamaAPI {
     // cleared so the next request starts fresh. Cleared again once a "continue
     // conversation" rebuilds history.
     static _openAIContextReset = false;
+    static compactionCheckpoint = null;
+    static _compactionInProgress = false;
     static scrollDebounceTimeout = null;
     static {
         window.autoScrollEnabled = window.autoScrollEnabled === undefined ? true : window.autoScrollEnabled;
@@ -781,11 +783,13 @@ class OllamaAPI {
     //   2. active WhatsApp / WeChat connector override turns
     //   3. the rendered .ai-replies DOM (main chat)
     static buildOpenAIConversationMessages(currentUserPrompt = '', options = {}) {
-        if (Array.isArray(options.historyMessages)) {
+        const explicitHistory = Array.isArray(options.historyMessages);
+        let turns = [];
+        if (explicitHistory) {
             if (options.historyMessages.length === 0) {
                 return [];
             }
-            return options.historyMessages
+            turns = options.historyMessages
                 .map(m => {
                     const role = String(m && m.role ? m.role : '').trim().toLowerCase();
                     const content = this.normalizeConversationText(m && (m.content ?? m.text) || '', Number.isFinite(options.maxCharsPerTurn) ? options.maxCharsPerTurn : 1200);
@@ -795,6 +799,10 @@ class OllamaAPI {
                     return null;
                 })
                 .filter(Boolean);
+            if (this.compactionCheckpoint && !options.skipHistoryBoundary) {
+                turns = turns.slice(this.compactionCheckpoint.boundaryCount || 0);
+            }
+            return turns;
         }
 
         // With the OpenAI-compatible endpoint the conversation is the rendered
@@ -813,7 +821,6 @@ class OllamaAPI {
         const maxCharsPerTurn = Number.isFinite(options.maxCharsPerTurn) ? options.maxCharsPerTurn : 1200;
         const maxCharsTotal = Number.isFinite(options.maxCharsTotal) ? options.maxCharsTotal : 12000;
 
-        const turns = [];
         const override = whatsappOverride || wechatOverride;
         if (override && Array.isArray(override.turns) && override.turns.length) {
             for (const turn of override.turns) {
@@ -837,6 +844,10 @@ class OllamaAPI {
                     turns.push({ role, content });
                 }
             }
+        }
+
+        if (this.compactionCheckpoint && !options.skipHistoryBoundary) {
+            turns = turns.slice(this.compactionCheckpoint.boundaryCount || 0);
         }
 
         if (!turns.length) return [];
@@ -896,6 +907,24 @@ class OllamaAPI {
         return parts;
     }
 
+    static isAutoCompactEnabled() {
+        try {
+            const stored = localStorage.getItem('autoCompactEnabled');
+            return stored === null ? true : stored === 'true';
+        } catch (_err) {
+            return true;
+        }
+    }
+
+    static setAutoCompactEnabled(enabled) {
+        try {
+            localStorage.setItem('autoCompactEnabled', enabled ? 'true' : 'false');
+        } catch (_err) {
+            // Storage may be unavailable; the in-memory default still applies.
+        }
+        if (!enabled) this.compactionCheckpoint = null;
+    }
+
     static getSelectedContextSize(fallback = 8192) {
         try {
             const selector = typeof document !== 'undefined' && typeof document.getElementById === 'function'
@@ -924,6 +953,62 @@ class OllamaAPI {
         }
     }
 
+    static buildDeterministicCompactionSummary(messages, maxChars = 2500) {
+        const turns = (messages || [])
+            .filter(m => m && (m.role === 'user' || m.role === 'assistant') && String(m.content || '').trim())
+            .map(m => `${m.role === 'user' ? 'User' : 'Assistant'}: ${String(m.content).replace(/\s+/g, ' ').trim()}`);
+        if (!turns.length) return '';
+        const joined = turns.join('\n');
+        if (joined.length <= maxChars) return joined;
+        const headChars = Math.floor(maxChars * 0.35);
+        const tailChars = maxChars - headChars;
+        return `${joined.slice(0, headChars)}\n\n[... earlier conversation condensed ...]\n\n${joined.slice(-tailChars)}`;
+    }
+
+    static async buildCompactionSummary(messages, abortSignal = null) {
+        const deterministic = this.buildDeterministicCompactionSummary(messages);
+        if (!this.isAutoCompactEnabled() || !deterministic) return deterministic;
+        const wasInProgress = this._compactionInProgress;
+        this._compactionInProgress = true;
+        try {
+            const prompt = [
+                'Summarize the following conversation for continuity. Preserve decisions, file names, code structure and unfinished tasks. Do not invent facts. Keep it under 500 words.',
+                '',
+                deterministic
+            ].join('\n');
+            const summary = await this.OrchestratorCall(
+                prompt,
+                'You produce faithful, concise conversation summaries for continuity.',
+                this.getSelectedContextSize(),
+                null,
+                abortSignal,
+                `compact_${Date.now()}`,
+                null,
+                []
+            );
+            return String(summary || '').trim() || deterministic;
+        } catch (err) {
+            console.warn('OllamaAPI: compaction summary failed, using deterministic fallback', err);
+            return deterministic;
+        } finally {
+            this._compactionInProgress = wasInProgress;
+        }
+    }
+
+    static showCompactionNotice() {
+        try {
+            const aiReplies = typeof document !== 'undefined' ? document.querySelector('.ai-replies') : null;
+            if (!aiReplies) return;
+            const notice = document.createElement('div');
+            notice.className = 'context-compact-notice';
+            notice.style.cssText = 'padding:8px 12px;margin:10px 0;border-radius:6px;opacity:0.75;font-size:13px;font-style:italic;';
+            notice.innerHTML = `<i>${Lang.get('contextCompactedNotice') || 'Context compacted - continuing.'}</i>`;
+            aiReplies.appendChild(notice);
+        } catch (_err) {
+            // Non-fatal UI feedback.
+        }
+    }
+
     // Builds the full OpenAI `messages` array: system + prior turns + current user turn.
     static buildOpenAIMessages(system, userPrompt, options = {}) {
         const messages = [];
@@ -941,8 +1026,11 @@ class OllamaAPI {
     // Builds the POST body for /v1/chat/completions with normal OpenAI context.
     // `think` semantics: true  -> leave at model default (no field sent);
     //                    false -> reasoning_effort "none" (explicitly disable).
-    static buildOpenAIChatPayload({ model, system, userPrompt, contextSize, modelParams, images, think = null, stream = true, historyMessages = null, maxTurns, maxCharsPerTurn, maxCharsTotal }) {
+    static buildOpenAIChatPayload({ model, system, userPrompt, contextSize, modelParams, images, think = null, stream = true, historyMessages = null, maxTurns, maxCharsPerTurn, maxCharsTotal, skipHistoryBoundary = false }) {
         let resolvedSystem = system;
+        if (this.compactionCheckpoint && this.compactionCheckpoint.summaryText) {
+            resolvedSystem = `${resolvedSystem || ''}\n\nConversation continuity summary (earlier turns):\n${this.compactionCheckpoint.summaryText}`;
+        }
         if (think !== false) {
             const reasoningKey = this.getActiveReasoningEffortKey(model);
             if (reasoningKey) {
@@ -957,7 +1045,8 @@ class OllamaAPI {
             historyMessages,
             maxTurns,
             maxCharsPerTurn,
-            maxCharsTotal
+            maxCharsTotal,
+            skipHistoryBoundary
         });
 
         const payload = {
@@ -1635,6 +1724,95 @@ class OllamaAPI {
     // Unified send method. Accepts optional `options` object for extended features:
     //   options.modelOverride - override the model selector value
     //   options.images        - array of base64 image strings to attach
+    static isContextOverflowErrorText(text) {
+        const raw = String(text || '').toLowerCase();
+        if (!raw) return false;
+        return raw.includes('context length')
+            || raw.includes('context window')
+            || raw.includes('exceeds the context')
+            || raw.includes('maximum context')
+            || raw.includes('num_ctx')
+            || raw.includes('token limit')
+            || raw.includes('input too long')
+            || raw.includes('too many tokens');
+    }
+
+    static countEffectiveHistoryTurns() {
+        try {
+            const turns = this.buildOpenAIConversationMessages('', {});
+            return Array.isArray(turns) ? turns.length : 0;
+        } catch (_err) {
+            return 0;
+        }
+    }
+
+    static async retryWithCompactedContext({ userPrompt, systemPrompt, contextSize, previousContext, abortSignal, requestId, streamProcessor, forceThink, options, messages, errorText }) {
+        if (!this.isAutoCompactEnabled() || this._compactionInProgress || (options && options._autoCompactRetried)) {
+            return null;
+        }
+        this._compactionInProgress = true;
+        try {
+            let summaryText = await this.buildCompactionSummary(messages, abortSignal);
+            if (this.compactionCheckpoint && this.compactionCheckpoint.summaryText) {
+                summaryText = `${this.compactionCheckpoint.summaryText}\n\n${summaryText}`;
+            }
+            this.compactionCheckpoint = {
+                summaryText,
+                boundaryCount: this.countEffectiveHistoryTurns(),
+                reason: String(errorText || 'context-overflow').slice(0, 200)
+            };
+            this.showCompactionNotice();
+            const retryOptions = Object.assign({}, options || {}, { _autoCompactRetried: true });
+            return await this.sendToOllama(userPrompt, systemPrompt, contextSize, previousContext, abortSignal, requestId, streamProcessor, forceThink, retryOptions);
+        } finally {
+            this._compactionInProgress = false;
+        }
+    }
+
+    static async resumeWithCompactedContext({ userPrompt, systemPrompt, contextSize, previousContext, abortSignal, requestId, streamProcessor, forceThink, options, messages, partialText }) {
+        if (!this.isAutoCompactEnabled() || this._compactionInProgress || (options && options._autoCompactRetried) || !streamProcessor) {
+            return null;
+        }
+        const tail = String(partialText || '').trim().slice(-4000);
+        if (!tail) return null;
+
+        this._compactionInProgress = true;
+        try {
+            let summaryText = await this.buildCompactionSummary(messages, abortSignal);
+            summaryText = `${summaryText ? `${summaryText}\n\n` : ''}Truncated reply tail:\n${tail}`;
+            if (this.compactionCheckpoint && this.compactionCheckpoint.summaryText) {
+                summaryText = `${this.compactionCheckpoint.summaryText}\n\n${summaryText}`;
+            }
+            this.compactionCheckpoint = {
+                summaryText,
+                boundaryCount: this.countEffectiveHistoryTurns(),
+                reason: 'finish_reason length'
+            };
+            this.showCompactionNotice();
+
+            const resumeOptions = Object.assign({}, options || {}, {
+                _autoCompactRetried: true,
+                _skipHistoryBoundary: true,
+                historyMessages: [{ role: 'assistant', content: tail }]
+            });
+            const resumePrompt = `${userPrompt || ''}\n\nContinue the previous reply exactly where it was cut off. Do not repeat text that was already written.`;
+            const resumeSystem = `${systemPrompt || ''}\n\nThe previous reply was truncated at the context limit. Continue the same reply from the point where it stopped; do not restart or repeat it.`;
+            return await this.sendToOllama(
+                resumePrompt,
+                resumeSystem,
+                contextSize,
+                previousContext,
+                abortSignal,
+                `${requestId || 'resume'}_compact`,
+                streamProcessor,
+                forceThink,
+                resumeOptions
+            );
+        } finally {
+            this._compactionInProgress = false;
+        }
+    }
+
     // `forceThink` can be used by callers to explicitly enable/disable native "think"
     // behavior for a single request. `null` means respect the user/global setting.
     static async sendToOllama(userPrompt, systemPrompt, contextSize, previousContext = null, abortSignal = null, requestId = null, streamProcessor = null, forceThink = null, options = {}) {
@@ -1721,6 +1899,7 @@ class OllamaAPI {
             if (options && Array.isArray(options.historyMessages)) {
                 historyOptions.historyMessages = options.historyMessages;
             }
+            historyOptions.skipHistoryBoundary = !!(options && options._skipHistoryBoundary);
             if (whatsappRequestScope || wechatRequestScope) {
                 historyOptions.maxTurns = 30;
             }
@@ -1740,7 +1919,8 @@ class OllamaAPI {
                 historyMessages: historyOptions.historyMessages,
                 maxTurns: historyOptions.maxTurns,
                 maxCharsPerTurn: historyOptions.maxCharsPerTurn,
-                maxCharsTotal: historyOptions.maxCharsTotal
+                maxCharsTotal: historyOptions.maxCharsTotal,
+                skipHistoryBoundary: historyOptions.skipHistoryBoundary
             });
 
             if (streamProcessor) {
@@ -1785,13 +1965,33 @@ class OllamaAPI {
                 throw new Error(`${this.getOllamaRateLimitMessage()}${errorText ? `\n${errorText}` : ''}`);
             }
 
-            if (response.status === 500) {
-                this.showBlockingOllamaWarning(Lang.get('ollamaContextSizeError', 'Communication error, please try again or restart Ollama.'), { scope: 'send-to-ollama-context' });
-                return null;
+            if (response.status === 500 || response.status === 400) {
+                const errorText = await response.text();
+                if (this.isContextOverflowErrorText(errorText)) {
+                    const retried = await this.retryWithCompactedContext({
+                        userPrompt, systemPrompt, contextSize, previousContext, abortSignal,
+                        requestId, streamProcessor, forceThink, options,
+                        messages: jsonPost && jsonPost.messages, errorText
+                    });
+                    if (retried) return retried;
+                }
+                if (response.status === 500) {
+                    this.showBlockingOllamaWarning(Lang.get('ollamaContextSizeError', 'Communication error, please try again or restart Ollama.'), { scope: 'send-to-ollama-context' });
+                    return null;
+                }
+                throw new Error(`Ollama request failed (${response.status}): ${errorText || response.statusText}`);
             }
 
             if (!response.ok) {
                 const errorText = await response.text();
+                if (this.isContextOverflowErrorText(errorText)) {
+                    const retried = await this.retryWithCompactedContext({
+                        userPrompt, systemPrompt, contextSize, previousContext, abortSignal,
+                        requestId, streamProcessor, forceThink, options,
+                        messages: jsonPost && jsonPost.messages, errorText
+                    });
+                    if (retried) return retried;
+                }
                 throw new Error(`Ollama request failed (${response.status}): ${errorText || response.statusText}`);
             }
 
@@ -1844,6 +2044,7 @@ class OllamaAPI {
                 let doneMeta = null;
                 let sawResponseAfterDone = false;
                 let streamUsage = null;
+                let sawLengthFinish = false;
                 const streamStartedAt = Date.now();
                 let firstChunkAt = null;
                 let lastChunkAt = null;
@@ -1887,6 +2088,9 @@ class OllamaAPI {
                         streamUsage = parsed.usage;
                     }
 
+                    if (parsed.finishReason === 'length') {
+                        sawLengthFinish = true;
+                    }
                     if (parsed.finishReason || parsed.done) {
                         sawDoneEvent = true;
                         doneMeta = {
@@ -1978,10 +2182,27 @@ class OllamaAPI {
                         OllamaAPI.trackCloudTokenUsage(cloudPromptText, streamProcessor.responseContainer.textContent);
                     }
 
+                    let resumed = null;
+                    if (sawLengthFinish && this.isAutoCompactEnabled() && !this._compactionInProgress && !(options && options._autoCompactRetried)) {
+                        const partialText = cloudResponseText || (streamProcessor && typeof streamProcessor.getCleanResponseText === 'function'
+                            ? streamProcessor.getCleanResponseText()
+                            : (streamProcessor?.responseContainer?.textContent || ''));
+                        try {
+                            resumed = await this.resumeWithCompactedContext({
+                                userPrompt, systemPrompt, contextSize, previousContext, abortSignal,
+                                requestId, streamProcessor, forceThink, options,
+                                messages: (jsonPost && jsonPost.messages) || [], partialText
+                            });
+                        } catch (_compactErr) {
+                            console.warn('OllamaAPI: failed to resume after length finish', _compactErr);
+                        }
+                    }
+
                     return {
                         success: true,
                         streamProcessor,
-                        partial: !sawDoneEvent,
+                        partial: !sawDoneEvent || (sawLengthFinish && !resumed),
+                        resumed: !!resumed,
                         doneMeta,
                         responseChars: isCloudRouting
                             ? cloudResponseText.length
@@ -2954,6 +3175,12 @@ class OllamaAPI {
         const aiReplies = document.querySelector('.ai-replies');
         if (!aiReplies) return;
 
+        const autoCompact = this.isAutoCompactEnabled() && !this._compactionInProgress;
+        const priorSummary = this.compactionCheckpoint && this.compactionCheckpoint.summaryText
+            ? this.compactionCheckpoint.summaryText
+            : '';
+
+        if (!autoCompact) {
         // Show a gentle notification
         const notification = document.createElement('div');
         notification.className = 'context-limit-notification';
@@ -3025,15 +3252,36 @@ class OllamaAPI {
             }
         }
 
+        }
+
         // Now reset the context
         this.resetContext();
 
+        if (autoCompact) {
+            this._compactionInProgress = true;
+            try {
+                const sourceMessages = this.buildOpenAIConversationMessages('', {});
+                let summaryText = await this.buildCompactionSummary(sourceMessages);
+                if (priorSummary) summaryText = `${priorSummary}\n\n${summaryText}`;
+                this.compactionCheckpoint = {
+                    summaryText,
+                    boundaryCount: this.countEffectiveHistoryTurns(),
+                    reason: 'context meter limit'
+                };
+                this.showCompactionNotice();
+            } catch (err) {
+                console.warn('OllamaAPI: auto-compact on meter limit failed', err);
+            } finally {
+                this._compactionInProgress = false;
+            }
+        }
     }
     static resetContext() {
         this.totalTokensUsed = 0;
         this.currentContextSize = parseInt(document.getElementById('context-selector').value);
         this.previousContext = null;  // Using class property
         window.currentCheckpoint = null;
+        this.compactionCheckpoint = null;
         this.contextLimitReached = false;
         // OpenAI message history starts fresh until rebuilt by a continuation.
         this._openAIContextReset = true;

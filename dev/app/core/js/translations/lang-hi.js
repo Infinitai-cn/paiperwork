@@ -372,6 +372,8 @@ if (typeof window.indiTranslationsLoaded === 'undefined') {
             insightsLabel: "इनसाइट्स",
                 contextSizeLabel: "प्रसंग का आकार:",
                 contextRemainingLabel: "प्रसंग शेष:",
+                autoCompactLabel: "प्रसंग सीमा पर स्वतः संक्षेपण",
+                contextCompactedNotice: "प्रसंग संक्षिप्त - पूर्वी बातचीत के सारांश के साथ जारी।",
                 systemPromptLabel: "सिस्टम प्रॉम्प्ट",
                 saveButton: "बचाना",
                 savingButton: "सहेजा जा रहा है...",
