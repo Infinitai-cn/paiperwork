@@ -428,7 +428,7 @@ class UIHelpers {
                 model: routing.modelName || selectedModel,
                 system: systemPrompt,
                 userPrompt,
-                contextSize: 8192,
+                contextSize: OllamaAPI.getSelectedContextSize(),
                 modelParams: { temperature: 0.7 },
                 think: false,
                 stream: false,

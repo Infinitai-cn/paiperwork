@@ -1314,14 +1314,14 @@ class ResearchAutomation {
             const signal = controller.signal;
 
             const { routing, options: requestOptions } = await this.buildResearchRoutingAndOptions(selectedModel, {
-                num_ctx: parseInt(this.contextSize),
+                num_ctx: OllamaAPI.getSelectedContextSize(),
                 ...modelParams
             });
             const payload = OllamaAPI.buildOpenAIChatPayload({
                 model: routing.modelName || selectedModel,
                 system: systemPrompt,
                 userPrompt: `Query: ${query}\n\nContent: ${content.substring(0, 8000)}`,
-                contextSize: parseInt(this.contextSize),
+                contextSize: OllamaAPI.getSelectedContextSize(),
                 modelParams: requestOptions,
                 think: false,
                 stream: false,
@@ -2341,7 +2341,7 @@ class ResearchAutomation {
             // Get model-specific parameters using OllamaAPI utility
             const modelParams = OllamaAPI.getModelParameters(selectedModel);
             const { routing, options: requestOptions } = await this.buildResearchRoutingAndOptions(selectedModel, {
-                num_ctx: parseInt(this.contextSize),
+                num_ctx: OllamaAPI.getSelectedContextSize(),
                 temperature: 0.3, // Lower temperature for more consistent language output
                 ...modelParams
             });
@@ -2386,7 +2386,7 @@ class ResearchAutomation {
                 userPrompt: `User query: "${mainQuery}"
 
                     Please generate 3-5 research queries in the SAME language as this query.`,
-                contextSize: parseInt(this.contextSize),
+                contextSize: OllamaAPI.getSelectedContextSize(),
                 modelParams: requestOptions,
                 think: false,
                 stream: false,
@@ -2984,14 +2984,14 @@ class ResearchAutomation {
             const signal = controller.signal;
 
             const { routing, options: requestOptions } = await this.buildResearchRoutingAndOptions(selectedModel, {
-                num_ctx: parseInt(this.contextSize),
+                num_ctx: OllamaAPI.getSelectedContextSize(),
                 ...modelParams
             });
             const payload = OllamaAPI.buildOpenAIChatPayload({
                 model: routing.modelName || selectedModel,
                 system: systemPrompt,
                 userPrompt: `Research Question: ${query}\n\nAvailable Sources:\n${context}\n\nPlease generate a partial research report covering these specific sources.`,
-                contextSize: parseInt(this.contextSize),
+                contextSize: OllamaAPI.getSelectedContextSize(),
                 modelParams: requestOptions,
                 think: false,
                 stream: false,
@@ -3086,14 +3086,14 @@ class ResearchAutomation {
             const signal = controller.signal;
 
             const { routing, options: requestOptions } = await this.buildResearchRoutingAndOptions(selectedModel, {
-                num_ctx: parseInt(this.contextSize),
+                num_ctx: OllamaAPI.getSelectedContextSize(),
                 ...modelParams
             });
             const payload = OllamaAPI.buildOpenAIChatPayload({
                 model: routing.modelName || selectedModel,
                 system: systemPrompt,
                 userPrompt: `Research Question: ${query}\n\nReport Sections to Combine:\n${context}\n\nPlease create a cohesive final research report.`,
-                contextSize: parseInt(this.contextSize),
+                contextSize: OllamaAPI.getSelectedContextSize(),
                 modelParams: requestOptions,
                 think: false,
                 stream: false,

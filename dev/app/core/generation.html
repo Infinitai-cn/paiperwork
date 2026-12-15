@@ -172,6 +172,12 @@
                             <div class="panel" id="context-remaining-panel">
                                 <div class="label" id="context-remaining-label">Context remaining: 100%</div>
                             </div>
+                            <div class="panel" id="auto-compact-panel">
+                                <label style="display:flex;align-items:center;gap:8px;margin:0;cursor:pointer;">
+                                    <input type="checkbox" id="auto-compact-checkbox" checked>
+                                    <span class="label" id="auto-compact-label" style="margin:0;">Auto-compact on context limit</span>
+                                </label>
+                            </div>
                             <div class="panel">
                                 <div class="label">System prompt</div>
                                 <textarea id="system-prompt"></textarea>
@@ -357,6 +363,19 @@
                 }
 
                 updateElementText('context-remaining-label', 'contextRemainingLabel', '100%');
+                updateElementText('auto-compact-label', 'autoCompactLabel');
+
+                const autoCompactCheckbox = document.getElementById('auto-compact-checkbox');
+                if (autoCompactCheckbox) {
+                    autoCompactCheckbox.checked = window.OllamaAPI && typeof window.OllamaAPI.isAutoCompactEnabled === 'function'
+                        ? window.OllamaAPI.isAutoCompactEnabled()
+                        : true;
+                    autoCompactCheckbox.addEventListener('change', () => {
+                        if (window.OllamaAPI && typeof window.OllamaAPI.setAutoCompactEnabled === 'function') {
+                            window.OllamaAPI.setAutoCompactEnabled(autoCompactCheckbox.checked);
+                        }
+                    });
+                }
 
                 // Update system prompt label - more specific targeting
                 const systemPromptLabels = document.querySelectorAll('.panel .label');

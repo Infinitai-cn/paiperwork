@@ -353,6 +353,8 @@ if (typeof window.spanishTranslationsLoaded === 'undefined') {
     retrievingModelContext: 'Recuperando tamaño máximo de contexto del modelo...',
         contextSizeLabel: "Tamaño del contexto:",
         contextRemainingLabel: "Contexto restante: ",
+        autoCompactLabel: "Compactar automáticamente al llegar al límite",
+        contextCompactedNotice: "Contexto compactado: se continúa con un resumen de la conversación anterior.",
         systemPromptLabel: "Prompt del sistema",
         saveButton: "Guardar",
         savingButton: "Guardando...",

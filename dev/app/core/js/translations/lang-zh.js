@@ -354,6 +354,8 @@ if (typeof window.chineseTranslationsLoaded === 'undefined') {
                 retrievingModelContext: '正在检索模型最大上下文大小...',
                 contextSizeLabel: "上下文大小：",
                 contextRemainingLabel: "剩余上下文：",
+                autoCompactLabel: "达到上下文上限时自动压缩",
+                contextCompactedNotice: "上下文已压缩 - 将基于此前对话的摘要继续。",
                 systemPromptLabel: "系统提示",
                 saveButton: "保存",
                 savingButton: "保存中...",

@@ -59,7 +59,7 @@ class DataViz {
                         const response = await OllamaAPI.sendToOllama(
                                 userPrompt,
                                 systemPrompt,
-                                8192,
+                                OllamaAPI.getSelectedContextSize(),
                                 null,
                                 window.globalAbortController.signal,
                                 `dataviz_${Date.now()}`

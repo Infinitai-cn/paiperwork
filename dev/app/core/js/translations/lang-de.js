@@ -358,6 +358,8 @@ if (typeof window.germanTranslationsLoaded === 'undefined') {
     retrievingModelContext: 'Hole maximale Kontextgröße des Modells...',
         contextSizeLabel: "Kontextgröße:",
         contextRemainingLabel: "Verbleibender Kontext: ",
+        autoCompactLabel: "Automatisch verdichten bei Kontextlimit",
+        contextCompactedNotice: "Kontext verdichtet - Fortsetzung mit einer Zusammenfassung des bisherigen Gesprächs.",
         systemPromptLabel: "System-Prompt",
         saveButton: "Speichern",
         savingButton: "Speichern...",
