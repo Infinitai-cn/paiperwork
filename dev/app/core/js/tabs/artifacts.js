@@ -2141,6 +2141,7 @@ class ArtifactsWindow {
 		const decoder = new TextDecoder();
 		let streamBuffer = '';
 		let aggregated = '';
+		let streamUsage = null;
 
 		try {
 			while (true) {
@@ -2167,6 +2168,9 @@ class ArtifactsWindow {
 							onDelta(parsed.content);
 						}
 					}
+					if (parsed.usage) {
+						streamUsage = parsed.usage;
+					}
 					if (parsed.finishReason || parsed.done) {
 						this.setArtifactThinkingVisible(false);
 					}
@@ -2187,10 +2191,17 @@ class ArtifactsWindow {
 							onDelta(parsed.content);
 						}
 					}
+					if (parsed.usage) {
+						streamUsage = parsed.usage;
+					}
 					if (parsed.finishReason || parsed.done) {
 						this.setArtifactThinkingVisible(false);
 					}
 				}
+			}
+
+			if (streamUsage) {
+				OllamaAPI.updateContextFromUsage(streamUsage, String(userPrompt || ''), aggregated);
 			}
 
 			// Context is now managed as standard OpenAI messages in

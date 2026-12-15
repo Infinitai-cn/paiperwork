@@ -288,19 +288,25 @@ class OllamaAPI {
     
     static getMessageTextForHistory(messageNode, maxCharsPerTurn = 1200) {
         if (!messageNode) return '';
-        
+
         const role = messageNode.classList.contains('user-message') ? 'user' : 'assistant';
         let text = '';
-        
+
         if (role === 'user') {
             const userBubble = messageNode.querySelector('.message-bubble');
             text = userBubble?.textContent || '';
         } else {
             const responseContainer = messageNode.querySelector('.ai-response-container');
             const assistantBubble = messageNode.querySelector('.message-bubble');
-            text = responseContainer?.textContent || assistantBubble?.textContent || '';
+            if (responseContainer) {
+                const clone = responseContainer.cloneNode(true);
+                clone.querySelectorAll('.thinking-mode-container, .thinking-summary, .thinking-transition, [data-thinking="true"], .message-actions, .copy-response-container')
+                    .forEach(el => el.remove());
+                text = clone.textContent || '';
+            }
+            text = text || assistantBubble?.textContent || '';
         }
-        
+
         return this.normalizeConversationText(text, maxCharsPerTurn);
     }
     
@@ -791,11 +797,10 @@ class OllamaAPI {
                 .filter(Boolean);
         }
 
-        // After an explicit context reset (context/system prompt change), the next
-        // request intentionally starts fresh until history is rebuilt.
-        if (this._openAIContextReset) {
-            return [];
-        }
+        // With the OpenAI-compatible endpoint the conversation is the rendered
+        // .ai-replies DOM. A context reset clears token accounting and the UI
+        // meter only - it must not hide the visible conversation from the next
+        // request, otherwise every follow-up looks like a fresh session.
 
         const whatsappOverride = (typeof window !== 'undefined' && window.__paiperworkWhatsappContextOverride && window.__paiperworkWhatsappContextOverride.active)
             ? window.__paiperworkWhatsappContextOverride
@@ -891,6 +896,34 @@ class OllamaAPI {
         return parts;
     }
 
+    static getSelectedContextSize(fallback = 8192) {
+        try {
+            const selector = typeof document !== 'undefined' && typeof document.getElementById === 'function'
+                ? document.getElementById('context-selector')
+                : null;
+            const parsed = parseInt(selector && selector.value, 10);
+            return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+        } catch (_err) {
+            return fallback;
+        }
+    }
+
+    static getActiveReasoningEffortKey(model) {
+        try {
+            if (!model || !(window.isReasoningEffortModel && window.isReasoningEffortModel(model))) return '';
+            let level = String(window.gptOssReasoningLevel || '').toLowerCase().trim();
+            if (!level && typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+                const activeBtn = document.querySelector('#gptoss-reasoning-selector .gptoss-reasoning-btn.active');
+                if (activeBtn && activeBtn.dataset) level = String(activeBtn.dataset.level || '').toLowerCase().trim();
+            }
+            if (!level) level = String(localStorage.getItem('gptOssReasoningLevel') || '').toLowerCase().trim();
+            if (!level && window.getDefaultReasoningEffortLevel) level = window.getDefaultReasoningEffortLevel(model);
+            return (window.getReasoningEffortKey && window.getReasoningEffortKey(model, level)) || '';
+        } catch (_err) {
+            return '';
+        }
+    }
+
     // Builds the full OpenAI `messages` array: system + prior turns + current user turn.
     static buildOpenAIMessages(system, userPrompt, options = {}) {
         const messages = [];
@@ -909,7 +942,17 @@ class OllamaAPI {
     // `think` semantics: true  -> leave at model default (no field sent);
     //                    false -> reasoning_effort "none" (explicitly disable).
     static buildOpenAIChatPayload({ model, system, userPrompt, contextSize, modelParams, images, think = null, stream = true, historyMessages = null, maxTurns, maxCharsPerTurn, maxCharsTotal }) {
-        const messages = this.buildOpenAIMessages(system, userPrompt, {
+        let resolvedSystem = system;
+        if (think !== false) {
+            const reasoningKey = this.getActiveReasoningEffortKey(model);
+            if (reasoningKey) {
+                const prefix = `reasoning:${reasoningKey}\n\n`;
+                if (!String(resolvedSystem || '').startsWith(prefix)) {
+                    resolvedSystem = prefix + (resolvedSystem || '');
+                }
+            }
+        }
+        const messages = this.buildOpenAIMessages(resolvedSystem, userPrompt, {
             images,
             historyMessages,
             maxTurns,
@@ -1007,7 +1050,12 @@ class OllamaAPI {
     static updateContextFromUsage(usage, promptText = '', responseText = '') {
         if (usage && typeof usage === 'object') {
             const promptTokens = Number.isFinite(Number(usage.prompt_tokens)) ? Number(usage.prompt_tokens) : 0;
-            const completionTokens = Number.isFinite(Number(usage.completion_tokens)) ? Number(usage.completion_tokens) : 0;
+            let completionTokens = Number.isFinite(Number(usage.completion_tokens)) ? Number(usage.completion_tokens) : 0;
+            const details = usage.completion_tokens_details;
+            const reasoningTokens = details && Number.isFinite(Number(details.reasoning_tokens))
+                ? Number(details.reasoning_tokens)
+                : 0;
+            if (reasoningTokens > completionTokens) completionTokens = reasoningTokens;
             const total = promptTokens + completionTokens;
             if (total > 0) {
                 this.totalTokensUsed = total;
@@ -1660,7 +1708,16 @@ class OllamaAPI {
             const wechatRequestScope = (typeof window !== 'undefined' && window.__paiperworkwechatActiveRequest)
                 ? window.__paiperworkwechatActiveRequest
                 : null;
-            const historyOptions = { images: requestImages };
+            const numericContextSize = Number(contextSize);
+            const historyOptions = {
+                images: requestImages,
+                maxCharsPerTurn: (Number.isFinite(numericContextSize) && numericContextSize > 0)
+                    ? Math.min(40000, Math.max(1200, Math.floor(numericContextSize / 8)))
+                    : 1200,
+                maxCharsTotal: (Number.isFinite(numericContextSize) && numericContextSize > 0)
+                    ? Math.min(200000, Math.max(12000, Math.floor(numericContextSize / 2)))
+                    : 12000
+            };
             if (options && Array.isArray(options.historyMessages)) {
                 historyOptions.historyMessages = options.historyMessages;
             }
@@ -2865,7 +2922,8 @@ class OllamaAPI {
         const totalContextSize = parseInt(document.getElementById('context-selector').value);
        //console.log('Total context available:', totalContextSize);
 
-        const percentRemaining = Math.max(0, Math.round(((totalContextSize - usedContext) / totalContextSize) * 100));
+        let percentRemaining = Math.max(0, Math.floor(((totalContextSize - usedContext) / totalContextSize) * 100));
+        if (usedContext > 0 && percentRemaining >= 100) percentRemaining = 99;
        //console.log('Calculated percent remaining:', percentRemaining);
 
         const contextLabel = document.getElementById('context-remaining-label');

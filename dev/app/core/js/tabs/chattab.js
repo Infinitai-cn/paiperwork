@@ -4019,18 +4019,25 @@ class ChatTab {
         btn.textContent = labels[levelId] || levelId;
         btn.style.cssText = 'padding:6px 10px;border-radius:6px;border:1px solid var(--border-color);background:var(--button-bg);cursor:pointer;';
 
-        btn.addEventListener('click', (event) => {
+        btn.addEventListener('click', () => {
             const current = document.getElementById('gptoss-reasoning-selector');
             if (!current || current.style.display === 'none') return;
 
             this.applyReasoningSelection(modelName, levelId, true);
 
+            // The reasoning level only changes the system prompt directive.
+            // Rebuild the cached prompt, but keep the conversation history and
+            // token accounting intact - handleSystemPromptChange() would call
+            // resetContext() and make the next turn look like a fresh session.
             try {
-                if (event && event.isTrusted && window.chatInstance && typeof window.chatInstance.handleSystemPromptChange === 'function') {
-                    window.chatInstance.handleSystemPromptChange();
+                const hashedMasterKey = sessionStorage.getItem('hashedMasterKey');
+                if (window.OllamaAPI && typeof window.OllamaAPI.notifySystemPromptChanged === 'function') {
+                    window.OllamaAPI.notifySystemPromptChanged(hashedMasterKey);
+                } else if (window.OllamaAPI && typeof window.OllamaAPI.invalidateSystemPromptCache === 'function') {
+                    window.OllamaAPI.invalidateSystemPromptCache(hashedMasterKey);
                 }
             } catch (e) {
-                console.warn('ChatTab: error calling handleSystemPromptChange after reasoning change', e);
+                console.warn('ChatTab: error invalidating prompt cache after reasoning change', e);
             }
         });
 
